@@ -4,26 +4,25 @@
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <title>Alight Motion Premium — IRGXYMODS</title>
-
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" />
-<link href="https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,400;0,600;0,700;0,800;0,900;1,400;1,600&family=Inter:wght@300;400;500;600;700;800&family=Cormorant+Garamond:ital,wght@0,400;0,500;0,600;0,700;1,400;1,500&family=Space+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+<link href="https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,400;0,600;0,700;0,800;0,900;1,400;1,600&family=Inter:wght@300;400;500;600;700;800&family=Cormorant+Garamond:ital,wght@0,400;0,500;0,600;0,700;1,400;1,500&display=swap" rel="stylesheet" />
 <link href="https://unpkg.com/aos@2.3.1/dist/aos.css" rel="stylesheet" />
 
-<!-- CSS GLOBAL REPO (jangan diubah) -->
+<!-- CSS GLOBAL REPO (tetap terpisah, jangan digabung ke HTML) -->
 <link rel="stylesheet" href="../css/style.css" />
-<!-- CSS HALAMAN INI (dark-luxury, scoped ke .am-page) -->
+<!-- CSS KHUSUS HALAMAN INI (scoped .am-page) -->
 <link rel="stylesheet" href="../css/ali_motion.css" />
 </head>
 <body>
 <div class="toast-container" id="toastContainer"></div>
 
-<!-- ═══════════════ HEADER (identik ../index.html) ═══════════════ -->
+<!-- ═══════════════ HEADER — IDENTIK ../index.html ═══════════════ -->
 <header>
   <div class="header-top">
     <a href="../index.html" class="logo-brand"><i class="fas fa-crown"></i><h1>IRGXYMODS</h1></a>
     <div class="header-actions">
       <div style="position:relative;display:inline-block;">
-        <button class="settings-btn" id="settingsToggle" aria-label="Pengaturan"><i class="fas fa-cog"></i></button>
+        <button class="settings-btn" id="settingsToggle"><i class="fas fa-cog"></i></button>
         <div class="settings-dropdown" id="settingsDropdown">
           <a href="login.html" class="dropdown-item"><i class="fas fa-sign-in-alt"></i> Login</a>
           <div class="dropdown-divider"></div>
@@ -74,13 +73,16 @@
 <!-- ═══════════════ MAIN ═══════════════ -->
 <main>
   <div class="container">
-    <section class="section active" id="am-section">
-      <div class="am-page">
+    <section id="am-section" class="section active">
+      <div class="am-title-wrap">
+        <h2 class="section-title-3d">ALIGHT MOTION PREMIUM</h2>
+      </div>
 
+      <div class="am-page">
         <div class="am-scroll-progress" id="scrollProgress" aria-hidden="true"></div>
         <div class="am-cursor-glow" id="cursorGlow" aria-hidden="true"></div>
 
-        <!-- ═════════ HERO (compact) ═════════ -->
+        <!-- HERO -->
         <div class="am-hero">
           <div class="am-hero-bg" aria-hidden="true">
             <div class="am-blob am-blob-1"></div>
@@ -113,7 +115,7 @@
           </div>
         </div>
 
-        <!-- ═════════ FEATURES ═════════ -->
+        <!-- FEATURES -->
         <div class="am-section">
           <div class="am-section-head">
             <span class="am-section-tag">// FEATURES</span>
@@ -144,7 +146,7 @@
           </div>
         </div>
 
-        <!-- ═════════ AUTO MODE ═════════ -->
+        <!-- AUTO MODE -->
         <div class="am-section" id="am-auto">
           <div class="am-section-head">
             <span class="am-section-tag">// AUTO ACTIVATE</span>
@@ -204,7 +206,7 @@
           </div>
         </div>
 
-        <!-- ═════════ MANUAL MODE ═════════ -->
+        <!-- MANUAL MODE -->
         <div class="am-section" id="am-manual">
           <div class="am-section-head">
             <span class="am-section-tag">// MANUAL MODE</span>
@@ -267,7 +269,7 @@
           </div>
         </div>
 
-        <!-- ═════════ API STATUS ═════════ -->
+        <!-- API STATUS -->
         <div class="am-section">
           <div class="am-section-head">
             <span class="am-section-tag">// API STATUS</span>
@@ -294,7 +296,7 @@
           </div>
         </div>
 
-        <!-- ═════════ DOCS TIMELINE ═════════ -->
+        <!-- DOCS TIMELINE -->
         <div class="am-section">
           <div class="am-section-head">
             <span class="am-section-tag">// HOW IT WORKS</span>
@@ -338,7 +340,7 @@
   </div>
 </main>
 
-<!-- ═══════════════ MODALS (identik ../index.html) ═══════════════ -->
+<!-- ═══════════════ MODALS — IDENTIK ../index.html ═══════════════ -->
 <div id="loginModal" class="login-modal">
   <div class="login-modal-content card-3d">
     <span class="login-close" id="loginModalClose">&times;</span>
@@ -407,39 +409,36 @@
 
 <div class="back-to-top" id="backToTop"><i class="fas fa-arrow-up"></i></div>
 
-<!-- ═══════════════ FOOTER (identik ../index.html) ═══════════════ -->
+<!-- ═══════════════ FOOTER — IDENTIK ../index.html ═══════════════ -->
 <footer>
   <p style="margin-bottom:0.5rem;color:rgba(255,255,255,0.8);">&copy; 2025 IRGXY MODS — Website Download Aplikasi Mod Dan Premium Terlengkap</p>
   <p style="margin-bottom:1.5rem;color:rgba(255,255,255,0.6);">✨ Support Modder IrgxyMods ✨</p>
   <div class="footer-links">
-    <a href="https://policies.google.com/privacy?hl=en-US" class="footer-link" target="_blank" rel="noopener">Privacy Policy</a>
-    <a href="https://policies.google.com/terms?hl=en-US" class="footer-link" target="_blank" rel="noopener">Terms of Service</a>
-    <a href="https://t.me/irgxyzmods" class="footer-link" target="_blank" rel="noopener">Contact Us</a>
-    <a href="https://policies.google.com/faq?hl=id" class="footer-link" target="_blank" rel="noopener">FAQ</a>
+    <a href="https://policies.google.com/privacy?hl=en-US" class="footer-link" target="_blank">Privacy Policy</a>
+    <a href="https://policies.google.com/terms?hl=en-US" class="footer-link" target="_blank">Terms of Service</a>
+    <a href="https://t.me/irgxyzmods" class="footer-link" target="_blank">Contact Us</a>
+    <a href="https://policies.google.com/faq?hl=id" class="footer-link" target="_blank">FAQ</a>
   </div>
 </footer>
 
 <script src="https://unpkg.com/aos@2.3.1/dist/aos.js"></script>
-<!-- Jika main.js ternyata ada di root /js, ganti menjadi ../js/main.js -->
 <script src="../js/main.js"></script>
 
 <!-- ═══════════════════════════════════════════════════════════════
-     JS DARK-LUXURY — Auto / Manual / Status / Docs
+     JS LOGIKA AKTIVASI — Auto / Manual / Status / Docs
      fetch('/api/...') same-origin (Vercel). Kontrak API tidak diubah.
      ═══════════════════════════════════════════════════════════════ -->
 <script>
 (() => {
   'use strict';
 
-  const API_BASE = ''; // same-origin; biarkan kosong
+  const API_BASE = '';
   const apiFetch = (path, opts) => fetch(API_BASE + path, opts);
 
   const $  = id => document.getElementById(id);
   const $$ = (sel, ctx = document) => Array.from(ctx.querySelectorAll(sel));
 
-  /* ============================================================
-     SCROLL PROGRESS
-  ============================================================ */
+  /* SCROLL PROGRESS */
   const scrollProgress = $('scrollProgress');
   const updateScrollProgress = () => {
     if (!scrollProgress) return;
@@ -453,9 +452,7 @@
   window.addEventListener('resize', updateScrollProgress, { passive: true });
   updateScrollProgress();
 
-  /* ============================================================
-     CURSOR SPOTLIGHT
-  ============================================================ */
+  /* CURSOR SPOTLIGHT */
   const cursorGlow = $('cursorGlow');
   const finePointer = window.matchMedia('(hover: hover) and (pointer: fine)').matches;
   if (cursorGlow && finePointer) {
@@ -476,9 +473,7 @@
     document.addEventListener('mouseleave', () => cursorGlow.classList.remove('active'));
   }
 
-  /* ============================================================
-     HELPERS
-  ============================================================ */
+  /* HELPERS */
   function setMsg(id, text, ok) {
     const el = $(id); if (!el) return;
     el.textContent = text;
@@ -520,9 +515,7 @@
   }
   $$('[data-copy-target]').forEach(bindCopyButton);
 
-  /* ============================================================
-     INBOX URL BUILDERS
-  ============================================================ */
+  /* INBOX URL BUILDERS */
   function buildProviderInboxUrl(provider, email) {
     const p = String(provider || '').toLowerCase();
     const e = encodeURIComponent(String(email || ''));
@@ -572,9 +565,7 @@
     return null;
   }
 
-  /* ============================================================
-     INBOX BANNER (single email display)
-  ============================================================ */
+  /* INBOX BANNER */
   function populateInboxBanner(data) {
     const banner = $('arInboxBanner'), emailEl = $('arInboxEmail'), link = $('arInboxLink');
     if (!banner || !emailEl || !link) return;
@@ -611,9 +602,7 @@
     });
   }
 
-  /* ============================================================
-     RIPPLE
-  ============================================================ */
+  /* RIPPLE */
   document.addEventListener('click', e => {
     const btn = e.target.closest('.am-btn, .am-auto-btn');
     if (!btn) return;
@@ -626,9 +615,7 @@
     setTimeout(() => ripple.remove(), 650);
   });
 
-  /* ============================================================
-     STATS + UPTIME + STATUS
-  ============================================================ */
+  /* STATS + UPTIME + STATUS */
   function animateCount(el, target, duration = 1400) {
     if (!el) return;
     const start = performance.now();
@@ -706,9 +693,7 @@
   checkStatus();
   setInterval(checkStatus, 30000);
 
-  /* ============================================================
-     AUTO MODE
-  ============================================================ */
+  /* AUTO MODE */
   const autoBtn = $('autoBtn'), autoProgress = $('autoProgress'), autoLog = $('autoLog'), autoResult = $('autoResult');
 
   function formatLogTime(iso) {
@@ -805,9 +790,7 @@
   const arAgainBtn = $('arAgain');
   if (arAgainBtn) arAgainBtn.addEventListener('click', () => { resetAutoUI(); if (autoBtn) autoBtn.focus(); });
 
-  /* ============================================================
-     MANUAL MODE
-  ============================================================ */
+  /* MANUAL MODE */
   const stepItems = $$('.am-step-item');
   const stepPanels = [$('step1'), $('step2'), $('step3')];
   function gotoStep(n) {
