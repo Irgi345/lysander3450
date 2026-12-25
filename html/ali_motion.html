@@ -17,7 +17,7 @@
 <body>
 <div class="toast-container" id="toastContainer"></div>
 
-<!-- ═══════════════ HEADER (identik ../index.html — JANGAN DIUBAH) ═══════════════ -->
+<!-- ═══════════════ HEADER (identik ../index.html) ═══════════════ -->
 <header>
   <div class="header-top">
     <a href="../index.html" class="logo-brand"><i class="fas fa-crown"></i><h1>IRGXYMODS</h1></a>
@@ -37,14 +37,15 @@
     </div>
   </div>
 
+  <!-- NAV TABS — LENGKAP & KONSISTEN -->
   <div class="nav-tabs-container">
     <div class="nav-tabs" role="navigation" aria-label="Navigasi utama">
       <a href="../index.html" class="nav-tab">Aplikasi Mod</a>
       <a href="irgxymods.html" class="nav-tab">IrgxyMods</a>
       <a href="acount.html" class="nav-tab">Akun Premium</a>
+      <a href="fitur.html" class="nav-tab">Fitur Eksklusif</a>
       <a href="ali_motion.html" class="nav-tab active" aria-current="page"><i class="fas fa-film" aria-hidden="true"></i> Alight Motion</a>
       <a href="searching.html" class="nav-tab"><i class="fas fa-magnifying-glass"></i> Searching</a>
-      <a href="fitur.html" class="nav-tab">Fitur Eksklusif</a>
       <a href="testimoni.html" class="nav-tab">Testimoni</a>
       <a href="cheat.html" class="nav-tab">Cheat Game</a>
       <a href="jadwalsholat.html" class="nav-tab"><i class="fas fa-mosque" aria-hidden="true"></i> Jadwal Sholat</a>
@@ -76,11 +77,10 @@
     <section class="section active" id="am-section">
       <div class="am-page">
 
-        <!-- progress bar & cursor glow (position fixed, tidak mengganggu layout) -->
         <div class="am-scroll-progress" id="scrollProgress" aria-hidden="true"></div>
         <div class="am-cursor-glow" id="cursorGlow" aria-hidden="true"></div>
 
-        <!-- ═════════ HERO (compact — bukan 100vh) ═════════ -->
+        <!-- ═════════ HERO (compact) ═════════ -->
         <div class="am-hero">
           <div class="am-hero-bg" aria-hidden="true">
             <div class="am-blob am-blob-1"></div>
@@ -338,7 +338,7 @@
   </div>
 </main>
 
-<!-- ═══════════════ MODALS (identik ../index.html — JANGAN DIUBAH) ═══════════════ -->
+<!-- ═══════════════ MODALS (identik ../index.html) ═══════════════ -->
 <div id="loginModal" class="login-modal">
   <div class="login-modal-content card-3d">
     <span class="login-close" id="loginModalClose">&times;</span>
@@ -407,7 +407,7 @@
 
 <div class="back-to-top" id="backToTop"><i class="fas fa-arrow-up"></i></div>
 
-<!-- ═══════════════ FOOTER (identik ../index.html — JANGAN DIUBAH) ═══════════════ -->
+<!-- ═══════════════ FOOTER (identik ../index.html) ═══════════════ -->
 <footer>
   <p style="margin-bottom:0.5rem;color:rgba(255,255,255,0.8);">&copy; 2025 IRGXY MODS — Website Download Aplikasi Mod Dan Premium Terlengkap</p>
   <p style="margin-bottom:1.5rem;color:rgba(255,255,255,0.6);">✨ Support Modder IrgxyMods ✨</p>
@@ -420,26 +420,18 @@
 </footer>
 
 <script src="https://unpkg.com/aos@2.3.1/dist/aos.js"></script>
-<script src="main.js"></script>
+<!-- Jika main.js ternyata ada di root /js, ganti menjadi ../js/main.js -->
+<script src="../js/main.js"></script>
 
 <!-- ═══════════════════════════════════════════════════════════════
-     JS DARK-LUXURY — logika aktivasi (Auto / Manual / Status / Docs)
-     Backend tidak diubah. Semua fetch lewat apiFetch() dgn API_BASE.
+     JS DARK-LUXURY — Auto / Manual / Status / Docs
+     fetch('/api/...') same-origin (Vercel). Kontrak API tidak diubah.
      ═══════════════════════════════════════════════════════════════ -->
 <script>
 (() => {
   'use strict';
 
-  /* ════════════════════════════════════════════════════════════
-     API_BASE
-     ────────────────────────────────────────────────────────────
-     • Jika frontend & backend sama-sama di Vercel (server.js):
-       biarkan '' (kosong) → fetch relatif ke /api/*
-     • Jika frontend di GitHub Pages & backend di Vercel:
-       isi dengan URL Vercel, misal:
-       const API_BASE = 'https://irgxymods.vercel.app';
-     ════════════════════════════════════════════════════════════ */
-  const API_BASE = '';
+  const API_BASE = ''; // same-origin; biarkan kosong
   const apiFetch = (path, opts) => fetch(API_BASE + path, opts);
 
   const $  = id => document.getElementById(id);
