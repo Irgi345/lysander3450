@@ -1,6 +1,14 @@
 /*
   server.js — IRGXYMODS
-  Alight Motion Premium Activation
+  Alight Motion Premium Activation · Portal Multi-Page
+  ─────────────────────────────────────────────────────────────
+  Struktur repo yang dilayani:
+    /                   → index.html (portal)
+    /html/*.html        → halaman per-menu (ali_motion, login, dll.)
+    /css/*.css          → style.css + ali_motion.css
+    /js/*.js            → main.js, downloader.js
+    /api/*              → app/api/route.js
+    /am.js              → root helper (whitelist)
   ─────────────────────────────────────────────────────────────
   • Local     : node server.js   → http://localhost:3300
   • Vercel    : module.exports = app
@@ -30,41 +38,52 @@ const CORS_ORIGINS = (process.env.CORS_ORIGIN || '*')
   .filter(Boolean);
 
 /* ─────────────────────────────────────────────────────────────
-   RESOLVE PUBLIC DIR & INDEX FILE (multi-candidate, Vercel-safe)
+   PATH RESOLVER — cari folder/file di beberapa kandidat lokasi
+   (support lokal + Vercel /var/task + /var/task/user)
    ───────────────────────────────────────────────────────────── */
-function resolvePublicDir() {
-  const candidates = [
-    path.join(__dirname, 'public'),
-    path.join(process.cwd(), 'public'),
-    path.join(process.cwd(), '..', 'public'),
-    path.join(__dirname, '..', 'public'),
-    '/var/task/public',
-    '/var/task/user/public',
-  ];
+const BASE_CANDIDATES = [
+  __dirname,
+  process.cwd(),
+  '/var/task',
+  '/var/task/user',
+];
 
-  for (const dir of candidates) {
+function resolveDir(rel) {
+  for (const base of BASE_CANDIDATES) {
     try {
-      if (fs.existsSync(dir) && fs.statSync(dir).isDirectory()) {
-        return dir;
-      }
-    } catch (_) { /* ignore */ }
+      const p = path.join(base, rel);
+      if (fs.existsSync(p) && fs.statSync(p).isDirectory()) return p;
+    } catch (_) {}
   }
-  return path.join(__dirname, 'public');
+  return null;
 }
 
-function resolveIndexFile(publicDir) {
-  const names = ['index-public.html', 'index.html'];
-  for (const name of names) {
-    const p = path.join(publicDir, name);
+function resolveFile(rel) {
+  for (const base of BASE_CANDIDATES) {
     try {
+      const p = path.join(base, rel);
       if (fs.existsSync(p) && fs.statSync(p).isFile()) return p;
-    } catch (_) { /* ignore */ }
+    } catch (_) {}
   }
-  return path.join(publicDir, 'index-public.html');
+  return null;
 }
 
-const PUBLIC_DIR = resolvePublicDir();
-const INDEX_FILE = resolveIndexFile(PUBLIC_DIR);
+/* ─────────────────────────────────────────────────────────────
+   INDEX FILE — urutan prioritas (portal dulu, lalu fallback)
+   ───────────────────────────────────────────────────────────── */
+const INDEX_CANDIDATES_REL = [
+  'index.html',
+  path.join('public', 'index-public.html'),
+  path.join('html', 'ali_motion.html'),
+  path.join('public', 'index.html'),
+  path.join('html', 'index.html'),
+];
+
+let INDEX_FILE = null;
+for (const rel of INDEX_CANDIDATES_REL) {
+  const found = resolveFile(rel);
+  if (found) { INDEX_FILE = found; break; }
+}
 
 /* ─────────────────────────────────────────────────────────────
    APP
@@ -107,7 +126,7 @@ app.use(express.json({ limit: '100kb' }));
 app.use(express.urlencoded({ extended: true, limit: '100kb' }));
 
 /* ─────────────────────────────────────────────────────────────
-   HEALTH CHECK
+   HEALTH CHECK — diagnosa cepat kondisi repo saat runtime
    ───────────────────────────────────────────────────────────── */
 app.get('/healthz', (req, res) => {
   res.json({
@@ -115,8 +134,18 @@ app.get('/healthz', (req, res) => {
     service: 'irgxymods',
     env: NODE_ENV,
     vercel: IS_VERCEL,
-    publicDir: PUBLIC_DIR,
-    indexExists: fs.existsSync(INDEX_FILE),
+    root: __dirname,
+    indexFile: INDEX_FILE,
+    indexExists: Boolean(INDEX_FILE),
+    dirs: {
+      html:   Boolean(resolveDir('html')),
+      css:    Boolean(resolveDir('css')),
+      js:     Boolean(resolveDir('js')),
+      public: Boolean(resolveDir('public')),
+      api:    Boolean(resolveDir(path.join('app', 'api'))),
+      lib:    Boolean(resolveDir('lib')),
+      data:   Boolean(resolveDir('data')),
+    },
     uptime: Math.floor(process.uptime()),
     timestamp: new Date().toISOString(),
   });
@@ -145,12 +174,12 @@ try {
 app.use('/api', apiRoutes);
 
 /* ─────────────────────────────────────────────────────────────
-   STATIC FILES
+   STATIC FILES — whitelist folder (app/, lib/, data/ TIDAK exposed)
    ───────────────────────────────────────────────────────────── */
-app.use(express.static(PUBLIC_DIR, {
+const staticOptions = {
   etag: true,
   lastModified: true,
-  index: false, // handle "/" explicitly agar index-public.html pasti ter-serve
+  index: false,
   extensions: ['html'],
   setHeaders(res, filePath) {
     if (/\.(html?|css|js|mjs|json)$/i.test(filePath)) {
@@ -161,22 +190,65 @@ app.use(express.static(PUBLIC_DIR, {
       res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
     }
   },
-}));
+};
+
+const STATIC_MOUNTS = ['css', 'js', 'html', 'public'];
+for (const dir of STATIC_MOUNTS) {
+  const resolved = resolveDir(dir);
+  if (resolved) {
+    app.use('/' + dir, express.static(resolved, staticOptions));
+  }
+}
 
 /* ─────────────────────────────────────────────────────────────
-   SERVE INDEX UNTUK "/"
+   ROOT FILE WHITELIST — hanya file yang dipakai browser
+   ───────────────────────────────────────────────────────────── */
+const ROOT_FILE_WHITELIST = ['am.js'];
+for (const filename of ROOT_FILE_WHITELIST) {
+  const file = resolveFile(filename);
+  if (file) {
+    app.get('/' + filename, (req, res) => {
+      res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+      res.sendFile(file);
+    });
+  }
+}
+
+/* ─────────────────────────────────────────────────────────────
+   BACKWARD COMPAT — /style.css & /ali_motion.css di root
+   (kalau nanti ada yang akses langsung dari root)
+   ───────────────────────────────────────────────────────────── */
+app.get('/style.css', (req, res, next) => {
+  const file = resolveFile(path.join('css', 'style.css'));
+  if (!file) return next();
+  res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+  res.sendFile(file);
+});
+
+app.get('/ali_motion.css', (req, res, next) => {
+  const file = resolveFile(path.join('css', 'ali_motion.css'))
+            || resolveFile('ali_motion.css');
+  if (!file) return next();
+  res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+  res.sendFile(file);
+});
+
+/* ─────────────────────────────────────────────────────────────
+   SERVE INDEX UNTUK "/" DAN "/index.html"
    ───────────────────────────────────────────────────────────── */
 function serveIndex(res, next) {
-  if (!fs.existsSync(INDEX_FILE)) {
+  if (!INDEX_FILE || !fs.existsSync(INDEX_FILE)) {
     return res.status(500).type('text/plain').send(
-      'index-public.html tidak ditemukan di folder public/. ' +
-      'Pastikan public/index-public.html ada di repo dan includeFiles aktif di vercel.json.'
+      'Halaman utama tidak ditemukan.\n' +
+      'Pastikan salah satu file berikut ada di repo:\n' +
+      '  - index.html (root)\n' +
+      '  - public/index-public.html\n' +
+      '  - html/ali_motion.html\n' +
+      'dan includeFiles aktif di vercel.json.'
     );
   }
   res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
-  res.sendFile(INDEX_FILE, err => {
-    if (err) next(err);
-  });
+  res.sendFile(INDEX_FILE, err => { if (err) next(err); });
 }
 
 app.get(['/', '/index.html', '/index-public.html'], (req, res, next) => {
@@ -184,7 +256,7 @@ app.get(['/', '/index.html', '/index-public.html'], (req, res, next) => {
 });
 
 /* ─────────────────────────────────────────────────────────────
-   404 HANDLER
+   404 HANDLER — JSON untuk /api/*, SPA fallback untuk GET lain
    ───────────────────────────────────────────────────────────── */
 app.use((req, res) => {
   if (req.path.startsWith('/api/') || req.path === '/api') {
@@ -226,8 +298,9 @@ app.use((err, req, res, next) => {
 
   if (err.code === 'ENOENT') {
     return res.status(500).type('text/plain').send(
-      'File statis tidak ditemukan: ' + (IS_PROD ? path.basename(err.path || '') : err.path) +
-      '. Pastikan public/ ter-bundle di Vercel.'
+      'File statis tidak ditemukan: ' +
+      (IS_PROD ? path.basename(err.path || '') : err.path) +
+      '. Pastikan folder ter-bundle di Vercel (includeFiles).'
     );
   }
 
@@ -247,9 +320,8 @@ if (IS_LOCAL) {
     console.log('  ╚═════════════════════════════════════════════════════╝');
     console.log('');
     console.log(`  ▸ URL        http://localhost:${PORT}`);
-    console.log(`  ▸ PUBLIC     ${PUBLIC_DIR}`);
-    console.log(`  ▸ INDEX      ${INDEX_FILE}`);
-    console.log(`  ▸ INDEX OK   ${fs.existsSync(INDEX_FILE)}`);
+    console.log(`  ▸ ROOT       ${__dirname}`);
+    console.log(`  ▸ INDEX      ${INDEX_FILE || '(tidak ditemukan)'}`);
     console.log(`  ▸ ENV        ${NODE_ENV}`);
     console.log(`  ▸ CORS       ${CORS_ORIGINS.join(', ')}`);
     console.log('');
