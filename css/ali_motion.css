@@ -6,11 +6,7 @@
    Semua class & keyframe diberi prefix `am-` agar aman.
    ================================================================ */
 
-/* ================================================================
-   BASE .am-page + VARIABEL
-   ================================================================ */
 .am-page {
-  /* Palet dark-luxury */
   --am-bg: #0a0a0b;
   --am-bg-2: #0e0e10;
   --am-panel: #111113;
@@ -33,7 +29,6 @@
   --am-font-mono: 'JetBrains Mono', ui-monospace, 'Cascadia Code', Menlo, monospace;
   --am-ease: cubic-bezier(.4, 0, .2, 1);
 
-  /* Base look */
   background: var(--am-bg);
   color: var(--am-txt);
   font-family: var(--am-font-body);
@@ -251,7 +246,7 @@
 .am-page .am-stat-value.count-glow { animation: am-count-glow 1.2s var(--am-ease); }
 
 /* ================================================================
-   BUTTONS (semua di-prefix am-btn-*)
+   BUTTONS
    ================================================================ */
 .am-page .am-btn {
   display: inline-flex;
@@ -637,7 +632,6 @@
   animation: am-check-pop .55s var(--am-ease);
 }
 
-/* KV + Token box */
 .am-page .am-kv-grid { display: flex; flex-direction: column; margin-bottom: 18px; }
 .am-page .am-kv-row {
   display: flex;
@@ -696,7 +690,7 @@
 }
 
 /* ================================================================
-   INBOX BANNER (single email display)
+   INBOX BANNER
    ================================================================ */
 .am-page .am-inbox-banner {
   display: flex;
