@@ -5,7 +5,17 @@
       "src": "server.js",
       "use": "@vercel/node",
       "config": {
-        "includeFiles": "public/**"
+        "includeFiles": [
+          "html/**",
+          "css/**",
+          "js/**",
+          "public/**",
+          "app/api/**",
+          "lib/**",
+          "data/**",
+          "am.js",
+          "package.json"
+        ]
       }
     }
   ],
