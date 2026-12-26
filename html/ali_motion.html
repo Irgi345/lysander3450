@@ -427,6 +427,10 @@
 <!-- ═══════════════════════════════════════════════════════════════
      JS LOGIKA AKTIVASI — Auto / Manual / Status / Docs
      fetch('/api/...') same-origin (Vercel). Kontrak API tidak diubah.
+
+     v3 — GrabMail inbox URL:
+       https://grabmail.io/inbox/{username}%40{domain}
+       (URL-encoded full email — @ -> %40, tidak pernah menduplikasi domain)
      ═══════════════════════════════════════════════════════════════ -->
 <script>
 (() => {
@@ -515,10 +519,55 @@
   }
   $$('[data-copy-target]').forEach(bindCopyButton);
 
-  /* INBOX URL BUILDERS */
+  /* ═══════════════════════════════════════════════════════════════
+     INBOX URL BUILDERS
+     - GrabMail: https://grabmail.io/inbox/{username}%40{domain}
+       (URL-encoded full email; @ -> %40; tidak pernah menduplikasi
+        grabmail.io bila domain email sudah grabmail.io)
+     ═══════════════════════════════════════════════════════════════ */
+  const GRABMAIL_HOST_DOMAINS = ['grabmail.io', 'mixozia.com', 'linqmail.com'];
+  const GRABMAIL_INBOX_BASE   = 'https://grabmail.io/inbox/';
+
+  function isGrabMailDomain(domain) {
+    const d = String(domain || '').trim().toLowerCase();
+    if (!d) return false;
+    for (const base of GRABMAIL_HOST_DOMAINS) {
+      if (d === base || d.endsWith('.' + base)) return true;
+    }
+    return false;
+  }
+
+  function extractEmailDomain(email) {
+    const s = String(email || '').trim().toLowerCase();
+    const idx = s.lastIndexOf('@');
+    if (idx < 0 || idx === s.length - 1) return '';
+    return s.slice(idx + 1);
+  }
+
+  function buildGrabMailInboxUrl(email) {
+    const emailStr = String(email || '').trim().toLowerCase();
+    if (!emailStr || !emailStr.includes('@')) return null;
+    const atIdx = emailStr.lastIndexOf('@');
+    const local = emailStr.slice(0, atIdx);
+    const domain = emailStr.slice(atIdx + 1);
+    if (!local || !isGrabMailDomain(domain)) return null;
+    // https://grabmail.io/inbox/{local}%40{domain}
+    // encodeURIComponent() on the full email turns "@" into "%40"
+    // without duplicating grabmail.io for grabmail.io domains
+    return `${GRABMAIL_INBOX_BASE}${encodeURIComponent(emailStr)}`;
+  }
+
   function buildProviderInboxUrl(provider, email) {
     const p = String(provider || '').toLowerCase();
     const e = encodeURIComponent(String(email || ''));
+
+    /* GrabMail provider: build specific inbox URL from email */
+    if (p === 'grabmail' || p === 'grabmail-pro' || p === 'grabmailpro' || p === 'grabmail.io') {
+      const grabUrl = buildGrabMailInboxUrl(email);
+      if (grabUrl) return grabUrl;
+      return 'https://grabmail.io/';
+    }
+
     const providerMap = {
       'receivemail':  'https://receivemail.dev/',
       'neverla':      `https://mail.neverla.web.id/?address=${e}`,
@@ -526,7 +575,6 @@
       'guerrilla':    'https://www.guerrillamail.com/inbox',
       'mail.tm':      'https://mail.tm/',
       'mail.gw':      'https://mail.gw/',
-      'grabmail':     'https://grabmail.io/',
       'catchmail':    'https://catchmail.io/',
       'maildrop':     `https://maildrop.cc/inbox/${e}`,
       'dropmail':     'https://dropmail.me/',
@@ -536,9 +584,17 @@
       '1secmail':     'https://www.1secmail.com/',
     };
     if (providerMap[p]) return providerMap[p];
+
     const parts = String(email || '').split('@');
     if (parts.length < 2) return null;
     const domain = parts[1].toLowerCase();
+
+    /* GrabMail domain-based fallback */
+    if (isGrabMailDomain(domain)) {
+      const grabUrl = buildGrabMailInboxUrl(email);
+      if (grabUrl) return grabUrl;
+    }
+
     if (domain === 'brightlanepapers.info' || domain === 'quietmeadow.in' || domain === 'mydisposable.email' || domain.endsWith('.brightlanepapers.info')) return `https://mydisposable.email/?address=${e}`;
     if (domain === 'neverla.web.id' || domain.endsWith('.neverla.web.id')) return `https://mail.neverla.web.id/?address=${e}`;
     if (domain === 'receivemail.dev' || domain.endsWith('.receivemail.dev')) return 'https://receivemail.dev/';
@@ -550,6 +606,7 @@
     if (domain === 'tempmail.lol') return 'https://tempmail.lol/';
     return null;
   }
+
   function buildUserInboxUrl(email) {
     const parts = String(email || '').split('@');
     if (parts.length < 2) return null;
@@ -572,7 +629,16 @@
     const email = (data && data.email) ? String(data.email).trim() : '';
     if (!email || email === '—') { banner.classList.add('am-hide'); return; }
     emailEl.textContent = email;
-    const url = (data && data.inboxUrl) || buildProviderInboxUrl(data && data.provider, email) || buildUserInboxUrl(email);
+
+    /* Priority 1: GrabMail-specific inbox URL built from email
+       (overrides data.inboxUrl root like "https://grabmail.io/") */
+    let url = buildGrabMailInboxUrl(email);
+
+    /* Priority 2: backend inboxUrl, provider map, user-mailbox map */
+    if (!url && data && data.inboxUrl) url = data.inboxUrl;
+    if (!url) url = buildProviderInboxUrl(data && data.provider, email);
+    if (!url) url = buildUserInboxUrl(email);
+
     if (url) {
       link.href = url; link.classList.remove('disabled'); link.removeAttribute('aria-disabled');
       link.textContent = 'Open Inbox →'; link.title = 'Open inbox of ' + email;
