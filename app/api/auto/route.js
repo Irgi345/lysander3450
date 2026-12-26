@@ -3,16 +3,12 @@
   ║  IRGXYMODS — AUTO PREMIUM ENGINE                                         ║
   ║  File        : app/api/auto/route.js                                     ║
   ║  Endpoint    : POST /api/auto                                            ║
-  ║  Version     : 27.0.0 — NEVERLA OFFICIAL API ENDPOINT                    ║
+  ║  Version     : 28.0.0 — GENERATOR.EMAIL (BTC MOD)                        ║
   ╠══════════════════════════════════════════════════════════════════════════╣
-  ║  Perbaikan v27 (dari v26):                                               ║
-  ║    • Endpoint detail: GET /v1/message/{id}?mailbox={email}               ║
-  ║      (sesuai dokumentasi resmi Neverla Mail)                             ║
-  ║    • Endpoint list: GET /v1/mailbox?address={email}                      ║
-  ║    • Fallback: re-fetch list → cari target → jika kosong,                ║
-  ║      coba endpoint detail sekali lagi                                    ║
-  ║    • extractOobCode: ditambah parsing dari field `html`                  ║
-  ║    • Kontrak response POST /api/auto 100% sama                           ║
+  ║  Provider    : Generator.email (domain @btcmod.com)                      ║
+  ║  Metode      : Scraping HTML dengan cookie inbox_ctx (domain/user/)      ║
+  ║  Fitur       : Multi-pass oobCode extraction, retry, failover endpoint   ║
+  ║  Kontrak     : Response POST /api/auto 100% sama                         ║
   ╚══════════════════════════════════════════════════════════════════════════╝
 */
 
@@ -63,13 +59,12 @@ const CONFIG = {
   minPollBudgetMs:         readInt('AUTO_MIN_POLL_BUDGET_MS', 10000, 5000, 20000),
 };
 
-const EMAIL_PREFIX = String(process.env.AUTO_EMAIL_PREFIX || '').trim().toLowerCase();
-const NEVERLA_API  = 'https://mail.neverla.web.id/v1';
-const NEVERLA_FALLBACK_DOMAIN = String(process.env.AUTO_NEVERLA_FALLBACK_DOMAIN || 'neverla.web.id').trim();
+const EMAIL_DOMAIN = String(process.env.AUTO_GENERATOR_DOMAIN || 'btcmod.com').trim().toLowerCase();
+const GENERATOR_BASE = 'https://generator.email';
 
 const BASE_HEADERS = {
-  accept: 'application/json, text/plain, */*',
-  'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+  accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+  'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
   'accept-language': 'en-US,en;q=0.9',
 };
 
@@ -84,17 +79,6 @@ function hostOf(url) { try { return new URL(url).hostname; } catch (_) { return 
 function randomUsername(len = 10) {
   const letters = 'abcdefghijklmnopqrstuvwxyz';
   const alnum   = 'abcdefghijklmnopqrstuvwxyz0123456789';
-
-  if (EMAIL_PREFIX) {
-    const cleanPrefix = EMAIL_PREFIX.replace(/[^a-z0-9]/g, '').slice(0, 12) || 'user';
-    const restLen = Math.max(3, Math.min(8, len - cleanPrefix.length));
-    let rest = '';
-    for (let i = 0; i < restLen; i++) {
-      rest += alnum[crypto.randomInt(alnum.length)];
-    }
-    return cleanPrefix + rest;
-  }
-
   const first = letters[crypto.randomInt(letters.length)];
   let out = first;
   for (let i = 1; i < len; i++) {
@@ -104,22 +88,28 @@ function randomUsername(len = 10) {
 }
 
 /* ═══════════════════════════════════════════════════════════════════════════
-   BAGIAN 4 — INBOX URL (SINGLE PROVIDER: NEVERLA)
+   BAGIAN 4 — INBOX URL
    ═══════════════════════════════════════════════════════════════════════════ */
 function buildInboxUrl(address) {
   const e = encodeURIComponent(String(address || ''));
-  return `https://mail.neverla.web.id/?address=${e}`;
+  return `https://generator.email/${e}`;
 }
 
 /* ═══════════════════════════════════════════════════════════════════════════
-   BAGIAN 5 — HTTP HELPER
+   BAGIAN 5 — HTTP HELPER DENGAN COOKIE
    ═══════════════════════════════════════════════════════════════════════════ */
-async function fetchRaw(url, options = {}, timeoutMs = CONFIG.fetchTimeoutMs) {
+async function fetchWithCookies(url, inboxCtx, options = {}, timeoutMs = CONFIG.fetchTimeoutMs) {
   const controller = new AbortController();
   const timer = setTimeout(() => { try { controller.abort(); } catch (_) { /* noop */ } }, timeoutMs);
+
   const headers = { ...BASE_HEADERS, ...(options.headers || {}) };
+  const cookies = [];
+  if (inboxCtx) cookies.push(`inbox_ctx=${encodeURIComponent(inboxCtx)}`);
+  cookies.push('inbox_n=8');
+  headers.cookie = cookies.join('; ');
+
   try {
-    const response = await fetch(url, { ...options, headers, signal: controller.signal });
+    const response = await fetch(url, { ...options, headers, signal: controller.signal, redirect: 'manual' });
     const text = await response.text();
     return {
       ok: response.ok,
@@ -127,6 +117,7 @@ async function fetchRaw(url, options = {}, timeoutMs = CONFIG.fetchTimeoutMs) {
       statusText: response.statusText,
       headers: response.headers,
       text: text || '',
+      location: response.headers.get('location') || null,
     };
   } catch (error) {
     if (error && (error.name === 'AbortError' || error.type === 'aborted')) {
@@ -138,42 +129,28 @@ async function fetchRaw(url, options = {}, timeoutMs = CONFIG.fetchTimeoutMs) {
   }
 }
 
-async function fetchJson(url, options = {}, timeoutMs = CONFIG.fetchTimeoutMs) {
-  const raw = await fetchRaw(url, options, timeoutMs);
-  const host = hostOf(url);
-  const trimmed = (raw.text || '').trim();
-
-  let parsed = undefined;
-  if (trimmed) {
-    try { parsed = JSON.parse(trimmed); }
-    catch (_) { /* bukan JSON valid */ }
-  }
-
-  if (!raw.ok) {
-    const detail =
-      (parsed && parsed.error && (parsed.error.message || parsed.error)) ||
-      (parsed && parsed.message) ||
-      trimmed.slice(0, 140).replace(/\s+/g, ' ') ||
-      `HTTP ${raw.status}`;
-    const error = new Error(`${host} [${raw.status}]: ${String(detail)}`);
-    error.status = raw.status;
-    throw error;
-  }
-
-  if (parsed === undefined) {
-    const preview = trimmed.slice(0, 120).replace(/\s+/g, ' ');
-    throw new Error(`Invalid JSON from ${host}: "${preview || '<empty>'}"`);
-  }
-
-  return parsed;
+/* ═══════════════════════════════════════════════════════════════════════════
+   BAGIAN 6 — HTML PARSER & EKSTRAKSI
+   ═══════════════════════════════════════════════════════════════════════════ */
+function cleanInline(html) {
+  return String(html || '')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
 }
 
-/* ═══════════════════════════════════════════════════════════════════════════
-   BAGIAN 6 — EKSTRAKSI BODY MULTI-FIELD
-   ═══════════════════════════════════════════════════════════════════════════ */
-function stripHtmlTags(html) {
-  if (!html) return '';
-  return String(html)
+function decodeEntities(str) {
+  return String(str || '')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;/gi, "'");
+}
+
+function htmlToText(html) {
+  return String(html || '')
     .replace(/<style[\s\S]*?<\/style>/gi, ' ')
     .replace(/<script[\s\S]*?<\/script>/gi, ' ')
     .replace(/<[^>]+>/g, ' ')
@@ -182,120 +159,87 @@ function stripHtmlTags(html) {
     .trim();
 }
 
-function extractHrefs(html) {
-  if (!html) return [];
-  const out = [];
-  const re = /href\s*=\s*["']([^"']+)["']/gi;
+/* Parse daftar pesan dari HTML generator.email (inbox8) */
+function parseInboxHtml(html) {
+  const messages = [];
+  const rowRe = /onclick="loadInboxClientSide\('([^']+)'\)"\s+class="([^"]*)"/g;
   let m;
-  while ((m = re.exec(String(html))) !== null) {
-    if (m[1] && /^https?:\/\//i.test(m[1].trim())) out.push(m[1].trim());
+  while ((m = rowRe.exec(html)) !== null) {
+    const link = m[1].trim().replace(/^\/+|\/+$/g, '');
+    const rowClass = m[2] || '';
+    const segment = html.slice(rowRe.lastIndex, rowRe.lastIndex + 2500);
+
+    const field = (cls) => {
+      const re = new RegExp(`class="[^"]*\\b${cls}\\b[^"]*">([\\s\\S]*?)<`, 'i');
+      const match = segment.match(re);
+      return match ? cleanInline(match[1]) : '';
+    };
+
+    const id = link.split('/').pop();
+    if (!id) continue;
+
+    messages.push({
+      id,
+      link,
+      from: field('from_div_45g45gg') || field('from'),
+      subject: field('subj_div_45g45gg') || field('subject'),
+      snippet: '',
+      unread: rowClass.includes('list-group-item-success'),
+    });
   }
-  return out;
+  return messages;
 }
 
-const BODY_TEXT_KEYS = [
-  'body_text', 'textBody', 'text_body', 'bodyText', 'plain', 'plainText',
-  'text', 'body', 'content', 'raw', 'snippet', 'preview', 'message',
-  'text_content', 'textContent', 'rawBody',
-];
-const BODY_HTML_KEYS = [
-  'body_html', 'htmlBody', 'html_body', 'bodyHtml', 'html', 'htmlContent',
-  'html_content', 'bodyHtmlContent', 'htmlBodyContent',
-];
+/* Parse isi pesan detail dari HTML generator.email */
+function parseMessageHtml(html) {
+  const marker = html.match(/<div[^>]*id="mail-summary-body"[^>]*>/);
+  if (!marker) return { body: '', links: [], subject: '', from: '' };
 
-function collectBodyFromObject(obj, depth = 0) {
-  if (!obj || typeof obj !== 'object' || depth > 4) return '';
-  const parts = [];
+  const summaryHtml = html.slice(marker.index);
 
-  for (const key of BODY_TEXT_KEYS) {
-    const val = obj[key];
-    if (typeof val === 'string' && val.trim()) parts.push(val);
-  }
-  for (const key of BODY_HTML_KEYS) {
-    const val = obj[key];
-    if (typeof val === 'string' && val.trim()) {
-      parts.push(val);
-      const hrefs = extractHrefs(val);
-      if (hrefs.length) parts.push(hrefs.join('\n'));
-      const stripped = stripHtmlTags(val);
-      if (stripped) parts.push(stripped);
+  const headerAfter = (label) => {
+    const m = summaryHtml.match(new RegExp(`<span[^>]*>${label}:\\s*</span>\\s*<span[^>]*>([\\s\\S]*?)<`, 'i'));
+    return m ? cleanInline(m[1]) : '';
+  };
+
+  let sender = headerAfter('From');
+  const to = headerAfter('To');
+
+  const subjectMatch = summaryHtml.match(/<h1[^>]*>([\s\S]*?)<\/h1>/i);
+  const subject = subjectMatch ? cleanInline(subjectMatch[1]) : '';
+
+  const bodyMarker = summaryHtml.match(/<div[^>]*class="[^"]*\bmess_bodiyy\b[^"]*"[^>]*>/);
+  let bodyHtml = '';
+  if (bodyMarker) {
+    const start = bodyMarker.index + bodyMarker[0].length;
+    let depth = 1;
+    let pos = start;
+    while (depth > 0 && pos < summaryHtml.length) {
+      const nextOpen = summaryHtml.indexOf('<div', pos);
+      const nextClose = summaryHtml.indexOf('</div>', pos);
+      if (nextClose === -1) break;
+      if (nextOpen !== -1 && nextOpen < nextClose) { depth++; pos = nextOpen + 4; }
+      else { depth--; pos = nextClose + 6; }
     }
+    bodyHtml = summaryHtml.slice(start, pos - 6).trim();
   }
 
-  for (const wrapper of ['data', 'message', 'email', 'mail', 'item', 'result', 'payload', 'parts', 'attachments']) {
-    if (obj[wrapper] && typeof obj[wrapper] === 'object') {
-      const nested = collectBodyFromObject(obj[wrapper], depth + 1);
-      if (nested) parts.push(nested);
-    }
+  const bodyText = htmlToText(bodyHtml);
+
+  const links = [];
+  const linkRe = /<a[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/gi;
+  let lm;
+  while ((lm = linkRe.exec(bodyHtml)) !== null) {
+    const url = decodeEntities(lm[1]).trim();
+    const text = cleanInline(decodeEntities(lm[2]));
+    if (url && !url.startsWith('#')) links.push({ url, text });
   }
 
-  return parts.filter(Boolean).join('\n');
-}
-
-function isEffectivelyEmpty(body) {
-  if (!body) return true;
-  const text = String(body).trim();
-  if (!text) return true;
-  if (/^<pre[^>]*>[\s\S]*<\/pre>$/i.test(text) && stripHtmlTags(text).length === 0) return true;
-  if (/^<html>[\s\S]*<body>\s*<\/body>[\s\S]*<\/html>$/i.test(text)) return true;
-  const stripped = stripHtmlTags(text);
-  if (stripped.length < 20 && /^[\s.…&nbsp;]+$/i.test(stripped)) return true;
-  return false;
+  return { body: bodyText || bodyHtml, bodyHtml, links, subject, from: sender, to };
 }
 
 /* ═══════════════════════════════════════════════════════════════════════════
-   BAGIAN 7 — ANALISIS & SKOR EMAIL
-   ═══════════════════════════════════════════════════════════════════════════ */
-const SYSTEM_SENDER_HINTS = [
-  'neverla', 'mail.neverla',
-  'noreply@neverla', 'no-reply@neverla',
-  'mailer-daemon', 'postmaster',
-];
-
-const WELCOME_SUBJECT_PATTERNS = [
-  /^welcome\b/i, /selamat datang/i, /thank you for using/i,
-  /random user/i, /your temp/i, /account created/i,
-  /email created/i, /disposable/i, /spam fighter/i,
-  /verify your neverla/i,
-];
-
-const PRIORITY_SENDER_HINTS = [
-  'firebase', 'alightcreative', 'alight-creative', 'alight',
-  'accounts.google', 'no-reply', 'noreply', 'donotreply',
-];
-
-const PRIORITY_SUBJECT_PATTERNS = [
-  /sign[\s-]?in/i, /log[\s-]?in/i, /magic\s*link/i, /alight/i,
-  /verif/i, /confirm/i, /security\s*code/i, /your.*code/i,
-  /action\s*required/i, /link/i,
-];
-
-function analyzeEmail(message) {
-  const from    = String(message.from || '').toLowerCase();
-  const subject = String(message.subject || '');
-  const snippet = String(message.snippet || '');
-  const combined = `${subject} ${snippet}`.toLowerCase();
-
-  if (SYSTEM_SENDER_HINTS.some(hint => from.includes(hint))) {
-    return { score: -100, reason: `pengirim sistem Neverla (${from.slice(0, 40)})` };
-  }
-
-  const looksWelcome = WELCOME_SUBJECT_PATTERNS.some(p => p.test(subject) || p.test(snippet));
-  const looksVerification = PRIORITY_SUBJECT_PATTERNS.some(p => p.test(subject));
-  if (looksWelcome && !looksVerification) {
-    return { score: -100, reason: `email welcome (${subject.slice(0, 40)})` };
-  }
-
-  let score = 1;
-  if (PRIORITY_SENDER_HINTS.some(hint => from.includes(hint))) score += 100;
-  if (PRIORITY_SUBJECT_PATTERNS.some(pattern => pattern.test(subject))) score += 80;
-  if (/alight|firebase|motion/i.test(combined)) score += 50;
-
-  return { score, reason: score > 1 ? 'kandidat verifikasi' : 'netral' };
-}
-
-/* ═══════════════════════════════════════════════════════════════════════════
-   BAGIAN 8 — DEKODER & EKSTRAKSI oobCode MULTI-PASS
+   BAGIAN 7 — EKSTRAKSI oobCode MULTI-PASS
    ═══════════════════════════════════════════════════════════════════════════ */
 function decodeQuotedPrintable(input) {
   return String(input)
@@ -326,85 +270,25 @@ function decodeUrlRepeated(input, rounds = 6) {
   }
   return current;
 }
-function decodeBase64MimeBlocks(input) {
-  const matches = String(input).match(/[A-Za-z0-9+/=\r\n]{80,}/g);
-  if (!matches) return '';
-  const out = [];
-  for (const block of matches) {
-    try {
-      const clean = block.replace(/[\r\n]/g, '');
-      const decoded = Buffer.from(clean, 'base64').toString('utf8');
-      if (/oobCode|firebase|alight/i.test(decoded)) out.push(decoded);
-    } catch (_) { /* abaikan */ }
-  }
-  return out.join('\n');
-}
 function sanitizeOobCode(raw) {
   const cleaned = String(raw).replace(/[^A-Za-z0-9_-]/g, '');
   return cleaned.length >= 10 ? cleaned : null;
 }
 
-function flattenToText(input, depth = 0) {
-  if (input == null) return '';
-  if (typeof input === 'string') return input;
-  if (depth > 4) return '';
-  if (Array.isArray(input)) {
-    return input.map(i => flattenToText(i, depth + 1)).filter(Boolean).join('\n');
-  }
-  if (typeof input === 'object') {
-    const out = [];
-    for (const k of Object.keys(input)) {
-      const v = input[k];
-      if (typeof v === 'string' || Array.isArray(v) || (v && typeof v === 'object')) {
-        const s = flattenToText(v, depth + 1);
-        if (s) out.push(s);
-      }
-    }
-    return out.join('\n');
-  }
-  return String(input);
-}
-
-function extractOobCodeFromUrl(text) {
-  const urls = String(text).match(/https?:\/\/[^\s"'<>]+/gi) || [];
-  for (const url of urls) {
-    if (!/firebaseapp\.com|web\.app|alightcreative/i.test(url)) continue;
-    try {
-      const u = new URL(url);
-      const code = u.searchParams.get('oobCode');
-      if (code) {
-        const clean = sanitizeOobCode(code);
-        if (clean) return clean;
-      }
-    } catch (_) { /* lanjut */ }
-  }
-  return null;
-}
-
 function extractOobCode(input) {
-  const base = flattenToText(input);
+  const base = String(input || '');
   if (!base) return null;
 
   const variants = new Set([base]);
-
   const qp = decodeQuotedPrintable(base);
   variants.add(qp);
-
   const htmlDecoded = decodeHtmlEntities(qp);
   variants.add(htmlDecoded);
-
-  const unescaped = htmlDecoded
-    .replace(/\\\//g, '/')
-    .replace(/\\u003d/gi, '=')
-    .replace(/\\u0026/gi, '&');
+  const unescaped = htmlDecoded.replace(/\\\//g, '/').replace(/\\u003d/gi, '=').replace(/\\u0026/gi, '&');
   variants.add(unescaped);
-
   variants.add(decodeUrlRepeated(unescaped, 6));
   variants.add(decodeUrlRepeated(base, 6));
   variants.add(decodeUrlRepeated(qp, 6));
-
-  const b64 = decodeBase64MimeBlocks(base);
-  if (b64) variants.add(b64);
 
   for (const text of variants) {
     let match = text.match(/oobCode(?:\s*=\s*|%3D|%253D|%25253D|&#x3D;|&#61;|\\u003d)["']?([A-Za-z0-9_-]{10,})/i);
@@ -421,166 +305,73 @@ function extractOobCode(input) {
 
     match = text.match(/https?:\/\/[^\s"']*(?:firebaseapp\.com|web\.app)[^\s"']*oobCode(?:=|%3D)([A-Za-z0-9_-]{10,})/i);
     if (match) { const code = sanitizeOobCode(match[1]); if (code) return code; }
-
-    match = text.match(/apiKey=[^&\s"']+[^\s"']*oobCode(?:=|%3D)([A-Za-z0-9_-]{10,})/i);
-    if (match) { const code = sanitizeOobCode(match[1]); if (code) return code; }
   }
 
-  for (const text of variants) {
-    const fromUrl = extractOobCodeFromUrl(text);
-    if (fromUrl) return fromUrl;
+  // Fallback: parse URL query
+  const urls = base.match(/https?:\/\/[^\s"'<>]+/gi) || [];
+  for (const url of urls) {
+    if (!/firebaseapp\.com|web\.app|alightcreative/i.test(url)) continue;
+    try {
+      const u = new URL(url);
+      const code = u.searchParams.get('oobCode');
+      if (code) { const clean = sanitizeOobCode(code); if (clean) return clean; }
+    } catch (_) { /* lanjut */ }
   }
 
   return null;
 }
 
 /* ═══════════════════════════════════════════════════════════════════════════
-   BAGIAN 9 — PROVIDER TUNGGAL: NEVERLA MAIL (v27 — OFFICIAL ENDPOINTS)
+   BAGIAN 8 — PROVIDER TUNGGAL: GENERATOR.EMAIL
    ═══════════════════════════════════════════════════════════════════════════ */
-async function fetchNeverlaDomain() {
-  const endpoints = [
-    `${NEVERLA_API}/domains`,
-    `${NEVERLA_API}/domain`,
-  ];
-
-  for (const url of endpoints) {
-    try {
-      const resp = await fetchJson(url, { headers: BASE_HEADERS });
-      let list = [];
-
-      if (Array.isArray(resp)) list = resp;
-      else if (resp && Array.isArray(resp.public)) list = resp.public;
-      else if (resp && Array.isArray(resp.domains)) list = resp.domains;
-
-      const cleaned = list
-        .map(d => (typeof d === 'string' ? d : (d && (d.domain || d.name))))
-        .map(s => (typeof s === 'string' ? s.trim().toLowerCase() : ''))
-        .filter(Boolean);
-
-      if (cleaned.length) return cleaned[0];
-    } catch (_) { /* coba endpoint berikutnya */ }
-  }
-
-  return null;
-}
-
-function extractMessageArray(data) {
-  if (!data) return [];
-  if (Array.isArray(data)) return data;
-  if (Array.isArray(data.messages)) return data.messages;
-  if (Array.isArray(data.data)) return data.data;
-  if (data.data && Array.isArray(data.data.messages)) return data.data.messages;
-  return [];
-}
-
-function normalizeNeverlaMessage(raw) {
-  if (!raw || typeof raw !== 'object') return null;
-  const id = raw.id != null ? raw.id
-           : raw.message_id != null ? raw.message_id
-           : raw._id != null ? raw._id
-           : raw.uid != null ? raw.uid
-           : raw.received_at != null ? raw.received_at
-           : null;
-  if (id == null) return null;
+function createGeneratorEmail() {
+  const username = randomUsername(10);
+  const address = `${username}@${EMAIL_DOMAIN}`;
+  const inboxCtxList = `${EMAIL_DOMAIN}/${username}/`;
 
   return {
-    id,
-    from:    raw.from || raw.sender || raw.from_address || raw.from_email || raw.fromAddress || '',
-    subject: raw.subject || raw.title || '',
-    snippet: raw.snippet || raw.preview || raw.body_text || raw.text || raw.body || '',
-    _raw:    raw,
-  };
-}
-
-async function createNeverlaMail() {
-  const domain = await fetchNeverlaDomain() || NEVERLA_FALLBACK_DOMAIN;
-  const address = `${randomUsername(10)}@${domain}`;
-
-  /* v27: endpoint list resmi Neverla */
-  const listUrl = `${NEVERLA_API}/mailbox?address=${encodeURIComponent(address)}`;
-
-  return {
-    provider: 'neverla',
+    provider: 'generator.email',
     address,
     pollIntervalMs: CONFIG.pollIntervalMs,
 
     async listMessages() {
-      try {
-        const data = await fetchJson(listUrl, { headers: BASE_HEADERS });
-        const arr = extractMessageArray(data);
-        return arr.map(normalizeNeverlaMessage).filter(Boolean);
-      } catch (error) {
-        /* Fallback ke endpoint lama jika /mailbox gagal */
-        try {
-          const data = await fetchJson(
-            `${NEVERLA_API}/messages?address=${encodeURIComponent(address)}`,
-            { headers: BASE_HEADERS }
-          );
-          const arr = extractMessageArray(data);
-          return arr.map(normalizeNeverlaMessage).filter(Boolean);
-        } catch (_) {
-          throw error;
-        }
+      const res = await fetchWithCookies(`${GENERATOR_BASE}/`, inboxCtxList);
+      if (!res.ok) {
+        throw new Error(`generator.email list HTTP ${res.status}`);
       }
+      return parseInboxHtml(res.text);
     },
 
-    /* v27: endpoint detail resmi Neverla — GET /v1/message/{id}?mailbox={email} */
     async fetchMessageContent(id) {
-      const detailUrl = `${NEVERLA_API}/message/${encodeURIComponent(id)}?mailbox=${encodeURIComponent(address)}`;
-      try {
-        const data = await fetchJson(detailUrl, { headers: BASE_HEADERS });
-        /* v27: langsung ambil field text + html dari respons resmi */
-        const parts = [];
-        if (data && typeof data.text === 'string' && data.text.trim()) parts.push(data.text);
-        if (data && typeof data.html === 'string' && data.html.trim()) {
-          parts.push(data.html);
-          const hrefs = extractHrefs(data.html);
-          if (hrefs.length) parts.push(hrefs.join('\n'));
+      const ctxMsg = `${EMAIL_DOMAIN}/${username}/${id}`;
+      const res = await fetchWithCookies(`${GENERATOR_BASE}/`, ctxMsg);
+      if (!res.ok) {
+        return { body: '', raw: null };
+      }
+      const parsed = parseMessageHtml(res.text);
+      const bodyParts = [];
+      if (parsed.body) bodyParts.push(parsed.body);
+      if (parsed.bodyHtml) {
+        bodyParts.push(parsed.bodyHtml);
+        // Ekstrak href dari bodyHtml
+        const hrefRe = /href="([^"]+)"/gi;
+        let hm;
+        while ((hm = hrefRe.exec(parsed.bodyHtml)) !== null) {
+          bodyParts.push(decodeEntities(hm[1]));
         }
-        /* Fallback: koleksi semua field lain jika text/html kosong */
-        if (!parts.length) {
-          const body = collectBodyFromObject(data);
-          if (body) parts.push(body);
-        }
-        const body = parts.filter(Boolean).join('\n');
-        if (!isEffectivelyEmpty(body)) {
-          return { body, raw: data };
-        }
-      } catch (_) { /* lanjut ke fallback */ }
-
-      /* Fallback 1: re-fetch list + cari target */
-      try {
-        const listData = await fetchJson(listUrl, { headers: BASE_HEADERS });
-        const arr = extractMessageArray(listData);
-        const target = arr.find(m => {
-          if (!m || typeof m !== 'object') return false;
-          const mid = m.id != null ? m.id : m.message_id != null ? m.message_id : m._id;
-          return mid === id;
-        });
-        if (target) {
-          const body = collectBodyFromObject(target);
-          if (!isEffectivelyEmpty(body)) {
-            return { body, raw: target };
-          }
-        }
-      } catch (_) { /* noop */ }
-
-      /* Fallback 2: coba endpoint iframe body */
-      try {
-        const bodyUrl = `${NEVERLA_API}/message/${encodeURIComponent(id)}/body?mailbox=${encodeURIComponent(address)}`;
-        const raw = await fetchRaw(bodyUrl, { headers: BASE_HEADERS });
-        if (raw.ok && raw.text && !isEffectivelyEmpty(raw.text)) {
-          return { body: raw.text, raw: null };
-        }
-      } catch (_) { /* noop */ }
-
-      return { body: '', raw: null };
+      }
+      // Sertakan link yang sudah di-parse
+      for (const link of parsed.links) {
+        bodyParts.push(link.url);
+      }
+      const body = bodyParts.filter(Boolean).join('\n');
+      return { body, raw: parsed };
     },
   };
 }
 
 /* ═══════════════════════════════════════════════════════════════════════════
-   BAGIAN 10 — POLLING INBOX
+   BAGIAN 9 — POLLING INBOX
    ═══════════════════════════════════════════════════════════════════════════ */
 async function pollProvider(account, deadline, state, log) {
   const { seen, bodyAttempts } = state;
@@ -603,34 +394,30 @@ async function pollProvider(account, deadline, state, log) {
       const key = `${account.provider}:${message.id}`;
       if (seen.has(key)) continue;
 
-      const analysis = analyzeEmail(message);
-      if (analysis.score < 0) {
+      // Analisis sederhana: skip welcome
+      const subj = String(message.subject || '').toLowerCase();
+      if (/welcome|thank you|random user|verify your/i.test(subj)) {
         seen.add(key);
-        log.push({
-          step: 'poll',
-          message: `Skip "${String(message.subject || '?').slice(0, 55)}" — ${analysis.reason}`,
-          at: isoNow(),
-        });
+        log.push({ step: 'poll', message: `Skip "${String(message.subject || '?').slice(0, 55)}" — email sistem`, at: isoNow() });
         continue;
       }
-      candidates.push({ message, analysis });
+
+      candidates.push({ message });
     }
 
-    candidates.sort((a, b) => b.analysis.score - a.analysis.score);
-
-    for (const { message, analysis } of candidates) {
+    for (const { message } of candidates) {
       const key = `${account.provider}:${message.id}`;
       const attempts = bodyAttempts.get(key) || 0;
 
       log.push({
         step: 'poll',
-        message: `Kandidat (score ${analysis.score}${attempts ? `, attempt ${attempts}` : ''}): "${String(message.subject || '?').slice(0, 55)}"`,
+        message: `Kandidat (attempt ${attempts + 1}): "${String(message.subject || '?').slice(0, 55)}"`,
         at: isoNow(),
       });
 
       let result = { body: '', raw: null };
       try {
-        result = await account.fetchMessageContent(message.id, message.downloadUrl, message);
+        result = await account.fetchMessageContent(message.id);
       } catch (error) {
         log.push({ step: 'warn', message: `Fetch msg ${message.id}: ${error.message}`, at: isoNow() });
         bodyAttempts.set(key, (bodyAttempts.get(key) || 0) + 1);
@@ -639,79 +426,51 @@ async function pollProvider(account, deadline, state, log) {
 
       let body = result.body;
 
-      if (isEffectivelyEmpty(body)) {
+      if (!body || body.trim().length < 20) {
         for (let retry = 1; retry <= CONFIG.emptyBodyInlineRetries; retry++) {
           if (Date.now() >= deadline) break;
           bodyAttempts.set(key, (bodyAttempts.get(key) || 0) + 1);
-          log.push({
-            step: 'warn',
-            message: `Body kosong (${retry}/${CONFIG.emptyBodyInlineRetries}), retry fetch dalam ${CONFIG.emptyBodyInlineDelayMs}ms`,
-            at: isoNow(),
-          });
+          log.push({ step: 'warn', message: `Body kosong (${retry}/${CONFIG.emptyBodyInlineRetries}), retry dalam ${CONFIG.emptyBodyInlineDelayMs}ms`, at: isoNow() });
           await sleep(CONFIG.emptyBodyInlineDelayMs);
           try {
-            result = await account.fetchMessageContent(message.id, message.downloadUrl, message);
+            result = await account.fetchMessageContent(message.id);
             body = result.body;
           } catch (_) { /* abaikan */ }
-          if (!isEffectivelyEmpty(body)) break;
+          if (body && body.trim().length >= 20) break;
         }
       }
 
-      if (isEffectivelyEmpty(body)) {
+      if (!body || body.trim().length < 20) {
         const totalAttempts = (bodyAttempts.get(key) || 0) + 1;
         bodyAttempts.set(key, totalAttempts);
-        const preview = String(body || '').replace(/\s+/g, ' ').slice(0, 300);
-
         if (totalAttempts < CONFIG.maxBodyAttemptsPerEmail) {
-          log.push({
-            step: 'warn',
-            message: `Body tetap kosong (attempt ${totalAttempts}/${CONFIG.maxBodyAttemptsPerEmail}). Preview: ${preview || '<empty>'}. Akan dicoba lagi.`,
-            at: isoNow(),
-          });
+          log.push({ step: 'warn', message: `Body tetap kosong (attempt ${totalAttempts}/${CONFIG.maxBodyAttemptsPerEmail})`, at: isoNow() });
           continue;
         }
-
         seen.add(key);
-        log.push({
-          step: 'warn',
-          message: `Body tetap kosong setelah ${totalAttempts} percobaan. Preview: ${preview || '<empty>'}. Menyerah untuk email ini.`,
-          at: isoNow(),
-        });
+        log.push({ step: 'warn', message: `Body kosong setelah ${totalAttempts} percobaan. Menyerah.`, at: isoNow() });
         continue;
       }
 
-      /* v27: extractOobCode dari body + raw + html */
-      const oobCode = extractOobCode(body) || extractOobCode(result.raw);
+      const oobCode = extractOobCode(body);
 
       if (oobCode) {
         seen.add(key);
-        log.push({
-          step: 'extract',
-          message: `oobCode ditemukan via ${account.provider}: ${oobCode.slice(0, 14)}...`,
-          at: isoNow(),
-        });
+        log.push({ step: 'extract', message: `oobCode ditemukan: ${oobCode.slice(0, 14)}...`, at: isoNow() });
         return { oobCode, message, account };
       }
 
       const totalAttempts = (bodyAttempts.get(key) || 0) + 1;
       bodyAttempts.set(key, totalAttempts);
-      const preview = String(body || '').replace(/\s+/g, ' ').slice(0, 300);
+      const preview = body.replace(/\s+/g, ' ').slice(0, 300);
 
       if (totalAttempts < CONFIG.maxBodyAttemptsPerEmail) {
-        log.push({
-          step: 'warn',
-          message: `Body ada tapi oobCode belum ditemukan (attempt ${totalAttempts}/${CONFIG.maxBodyAttemptsPerEmail}). Preview: ${preview}. Akan dicoba lagi.`,
-          at: isoNow(),
-        });
+        log.push({ step: 'warn', message: `Body ada tapi oobCode belum ditemukan (attempt ${totalAttempts}/${CONFIG.maxBodyAttemptsPerEmail}). Preview: ${preview}.`, at: isoNow() });
         continue;
       }
 
       seen.add(key);
-      log.push({
-        step: 'warn',
-        message: `Tidak ada oobCode setelah ${totalAttempts} percobaan. Preview: ${preview}. Menyerah untuk email ini.`,
-        at: isoNow(),
-      });
+      log.push({ step: 'warn', message: `Tidak ada oobCode setelah ${totalAttempts} percobaan. Preview: ${preview}. Menyerah.`, at: isoNow() });
     }
 
     const remaining = deadline - Date.now();
@@ -724,7 +483,7 @@ async function pollProvider(account, deadline, state, log) {
 }
 
 /* ═══════════════════════════════════════════════════════════════════════════
-   BAGIAN 11 — HANDLER UTAMA POST /api/auto (v27)
+   BAGIAN 10 — HANDLER UTAMA POST /api/auto
    ═══════════════════════════════════════════════════════════════════════════ */
 router.post('/', async (req, res) => {
   const log = [];
@@ -743,26 +502,16 @@ router.post('/', async (req, res) => {
   }
 
   try {
-    pushLog(
-      'init',
-      `Auto mode v27 (Neverla official endpoint) dimulai (budget ${toSeconds(CONFIG.totalBudgetMs)}s)`
-    );
+    pushLog('init', `Auto mode v28 (generator.email @${EMAIL_DOMAIN}) dimulai (budget ${toSeconds(CONFIG.totalBudgetMs)}s)`);
 
     const state = { seen: new Set(), bodyAttempts: new Map() };
     let found = null;
 
-    /* ── STEP 1: Buat email Neverla ─────────────────────────────────────── */
-    let account = null;
-    try {
-      account = await createNeverlaMail();
-      pushLog('email', `Email siap (neverla): ${account.address}`);
-    } catch (error) {
-      const msg = `Neverla gagal buat email: ${error.message}`;
-      pushLog('error', msg);
-      return res.json({ success: false, message: msg, log, durationMs: Date.now() - startedAt });
-    }
+    /* ── STEP 1: Buat email ─────────────────────────────────────────────── */
+    const account = createGeneratorEmail();
+    pushLog('email', `Email siap: ${account.address}`);
 
-    /* ── STEP 2: Kirim magic link Firebase ──────────────────────────────── */
+    /* ── STEP 2: Kirim magic link ───────────────────────────────────────── */
     let linkSent = false;
     for (let attempt = 1; attempt <= CONFIG.sendLinkAttempts; attempt++) {
       if (deadline - Date.now() - CONFIG.reserveAuthMs < 3000) {
@@ -776,23 +525,20 @@ router.post('/', async (req, res) => {
           pushLog('link', `Magic link terkirim${attempt > 1 ? ` (attempt ${attempt})` : ''}`);
           break;
         }
-        pushLog(
-          'warn',
-          `Neverla link attempt ${attempt} ditolak: ${friendlyFirebaseError((result && result.why) || 'unknown')}`
-        );
+        pushLog('warn', `Link attempt ${attempt} ditolak: ${friendlyFirebaseError((result && result.why) || 'unknown')}`);
       } catch (error) {
-        pushLog('warn', `Neverla link attempt ${attempt} error: ${error.message}`);
+        pushLog('warn', `Link attempt ${attempt} error: ${error.message}`);
       }
       if (attempt < CONFIG.sendLinkAttempts) await sleep(800);
     }
 
     if (!linkSent) {
-      const msg = 'Gagal mengirim magic link Firebase via Neverla setelah beberapa percobaan.';
+      const msg = 'Gagal mengirim magic link Firebase.';
       pushLog('error', msg);
       return res.json({ success: false, message: msg, log, durationMs: Date.now() - startedAt });
     }
 
-    /* ── STEP 3: Polling inbox Neverla ──────────────────────────────────── */
+    /* ── STEP 3: Polling inbox ──────────────────────────────────────────── */
     const grace = 1500;
     pushLog('poll', `Menunggu ${grace}ms untuk antrean Firebase...`);
     await sleep(grace);
@@ -801,23 +547,23 @@ router.post('/', async (req, res) => {
     const pollBudget = Math.min(timeLeft, CONFIG.maxPollPerProviderMs);
     const pollDeadline = Math.min(deadline - CONFIG.reserveAuthMs, Date.now() + pollBudget);
 
-    pushLog('poll', `Menunggu email (${toSeconds(pollBudget)}s, neverla)...`);
+    pushLog('poll', `Menunggu email (${toSeconds(pollBudget)}s)...`);
 
     try {
       found = await pollProvider(account, pollDeadline, state, log);
     } catch (error) {
-      pushLog('warn', `Poll neverla error: ${error.message}`);
+      pushLog('warn', `Poll error: ${error.message}`);
       found = null;
     }
 
     if (!found) {
       const elapsed = toSeconds(Date.now() - startedAt);
-      const msg = `Email verifikasi tidak diterima dari Neverla dalam ${elapsed}s. Coba lagi, naikkan AUTO_TOTAL_BUDGET_MS, atau gunakan Manual Mode.`;
+      const msg = `Email verifikasi tidak diterima dari generator.email dalam ${elapsed}s. Coba lagi atau gunakan Manual Mode.`;
       pushLog('error', msg);
       return res.json({ success: false, message: msg, log, durationMs: Date.now() - startedAt });
     }
 
-    /* ── STEP 4: Verifikasi oobCode Firebase ────────────────────────────── */
+    /* ── STEP 4: Verifikasi oobCode ─────────────────────────────────────── */
     const finalEmail = found.account.address;
     const finalProvider = found.account.provider;
 
@@ -864,7 +610,7 @@ router.post('/', async (req, res) => {
 
     const inboxUrl = buildInboxUrl(finalEmail);
 
-    /* ── STEP 6: Response (kontrak 100% sama) ───────────────────────────── */
+    /* ── STEP 6: Response ───────────────────────────────────────────────── */
     return res.json({
       success: Boolean(premium.ok),
       message: premium.ok
