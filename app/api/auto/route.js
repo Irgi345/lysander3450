@@ -1,10 +1,12 @@
 /*
   app/api/auto/route.js — IRGXYMODS
   Auto activation menggunakan generator.email (satu-satunya provider email).
-  Tidak ada lagi mail.tm / mail.gw / 1secmail / guerrilla.
   ─────────────────────────────────────────────────────────────
-  Kontrak API:
-    POST /api/auto  body {}  →  { success, message, data{...}, log[], durationMs }
+  Perbaikan:
+    • createInbox() sekarang RETRY beberapa domain sampai status === "good".
+    • Domain diambil dari cur_domain di halaman utama (paling akurat)
+      + fallback daftar domain yang diketahui aktif.
+    • Tangani respons non-JSON / 503 anti-bot tanpa crash.
   ─────────────────────────────────────────────────────────────
 */
 
@@ -17,7 +19,7 @@ const crypto  = require('crypto');
 const router = express.Router();
 
 /* ================================================================
-   ENV BUDGET (detik/milidetik)
+   ENV BUDGET
    ================================================================ */
 const AUTO_TOTAL_BUDGET_MS   = Number(process.env.AUTO_TOTAL_BUDGET_MS)   || 45000;
 const AUTO_POLL_MAX_MS       = Number(process.env.AUTO_POLL_MAX_MS)       || 30000;
@@ -25,25 +27,17 @@ const AUTO_POLL_INTERVAL_MS  = Number(process.env.AUTO_POLL_INTERVAL_MS)  || 250
 const AUTO_RESERVE_AUTH_MS   = Number(process.env.AUTO_RESERVE_AUTH_MS)   || 6000;
 
 /* ================================================================
-   GENERATOR.EMAIL CLIENT
-   ─────────────────────────────────────────────────────────────
-   • Cookie jar manual (axios tidak menyimpan cookie di Node)
-   • Endpoint:
-       - POST /check_adres_validation3.php   (buat email)
-       - GET  /                              (baca inbox via cookie inbox_ctx)
-       - GET  /api/domains.php               (daftar domain, butuh X-API-Token)
+   KONSTANTA GENERATOR.EMAIL
    ================================================================ */
 const GEN_BASE = 'https://generator.email';
-
 const USER_AGENT =
   'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 ' +
   '(KHTML, like Gecko) Chrome/126.0 Safari/537.36';
 
-// Domain fallback yang diketahui aktif (dipakai jika fetch domains gagal)
+// Domain fallback yang masih aktif (update bila perlu)
 const FALLBACK_DOMAINS = [
   'sentra-premium.com',
   'starcheck.in',
-  'xxvd.net',
   'yellofdf2.click',
   'tidylifehub.com',
   'eewmaop.com',
@@ -64,37 +58,28 @@ const FALLBACK_DOMAINS = [
   'banri.xyz',
 ];
 
+/* ================================================================
+   COOKIE JAR
+   ================================================================ */
 class CookieJar {
   constructor() { this.map = new Map(); }
-
-  set(name, value) {
-    if (!name || value == null) return;
-    this.map.set(String(name).trim(), String(value));
-  }
-
-  header() {
-    return [...this.map.entries()]
-      .map(([k, v]) => `${k}=${v}`)
-      .join('; ');
-  }
-
-  absorb(setCookieHeader) {
-    if (!setCookieHeader) return;
-    const list = Array.isArray(setCookieHeader)
-      ? setCookieHeader
-      : [setCookieHeader];
-
+  set(name, value) { if (name && value != null) this.map.set(String(name), String(value)); }
+  header() { return [...this.map.entries()].map(([k, v]) => `${k}=${v}`).join('; '); }
+  absorb(setCookie) {
+    if (!setCookie) return;
+    const list = Array.isArray(setCookie) ? setCookie : [setCookie];
     for (const raw of list) {
       const first = String(raw).split(';', 1)[0];
       const idx = first.indexOf('=');
       if (idx <= 0) continue;
-      const name  = first.slice(0, idx).trim();
-      const value = first.slice(idx + 1).trim();
-      this.set(name, value);
+      this.set(first.slice(0, idx).trim(), first.slice(idx + 1).trim());
     }
   }
 }
 
+/* ================================================================
+   GENERATOR.EMAIL CLIENT
+   ================================================================ */
 class GeneratorEmailClient {
   constructor() {
     this.jar = new CookieJar();
@@ -123,24 +108,23 @@ class GeneratorEmailClient {
       maxRedirects: 0,
       validateStatus: () => true,
       responseType: 'text',
-      transformResponse: [d => d], // jangan parse JSON otomatis
+      transformResponse: [d => d],
     });
 
     this.jar.absorb(res.headers['set-cookie']);
 
-    // Ikuti redirect manual
     if ([301, 302, 303, 307, 308].includes(res.status)) {
       const loc = res.headers.location;
       if (loc) {
         const next = new URL(loc, url).toString();
-        const nextMethod = (res.status === 303 || (res.status === 301 || res.status === 302) && method === 'POST')
-          ? 'GET'
-          : method;
+        const nextMethod =
+          (res.status === 303 || ((res.status === 301 || res.status === 302) && method === 'POST'))
+            ? 'GET'
+            : method;
         return this._request(next, {
           ...opts,
           method: nextMethod,
           data: nextMethod === 'GET' ? undefined : opts.data,
-          _hop: (opts._hop || 0) + 1,
         });
       }
     }
@@ -149,7 +133,7 @@ class GeneratorEmailClient {
   }
 
   /* ============================================================
-     DAFTAR DOMAIN
+     DAFTAR DOMAIN — ambil cur_domain dari halaman utama dulu
      ============================================================ */
   async getDomains() {
     const now = Date.now();
@@ -157,92 +141,106 @@ class GeneratorEmailClient {
       return this.domainsCache;
     }
 
+    // 1) Coba cur_domain dari halaman utama
     try {
-      // Ambil halaman untuk token X-API-Token
       const page = await this._request(GEN_BASE + '/', { timeout: 15000 });
-      const html = String(page.data || '');
-      const tokenMatch =
-        html.match(/X-API-Token['"]?\s*[:=]\s*['"]([^'"]+)['"]/i) ||
-        html.match(/api[_-]?token['"]?\s*[:=]\s*['"]([^'"]+)['"]/i);
-
-      const headers = {};
-      if (tokenMatch) headers['X-API-Token'] = tokenMatch[1];
-
-      const res = await this._request(GEN_BASE + '/api/domains.php', {
-        headers,
-        timeout: 15000,
-      });
-
-      if (res.status >= 200 && res.status < 300) {
-        let data = res.data;
-        if (typeof data === 'string') {
-          try { data = JSON.parse(data); } catch (_) {}
-        }
-        const list = Array.isArray(data)
-          ? data
-          : (data && Array.isArray(data.domains) ? data.domains : null);
-
-        if (list && list.length) {
-          const domains = list
-            .map(d => (typeof d === 'string' ? d : d && d.domain))
-            .filter(Boolean);
-          if (domains.length) {
-            this.domainsCache = domains;
+      if (page.status === 503) {
+        // anti-bot interstitial — lanjut ke fallback
+      } else if (page.status >= 200 && page.status < 300) {
+        const html = String(page.data || '');
+        const m = html.match(/cur_domain\s*:\s*["']([^"']+)["']/i);
+        if (m && m[1]) {
+          const dom = m[1].trim().toLowerCase();
+          if (dom && /^[a-z0-9.-]+\.[a-z]{2,}$/i.test(dom)) {
+            this.domainsCache = [dom, ...FALLBACK_DOMAINS.filter(d => d !== dom)];
             this.domainsCachedAt = now;
-            return domains;
+            return this.domainsCache;
           }
         }
       }
-    } catch (_) {
-      // lanjut ke fallback
-    }
+    } catch (_) { /* lanjut fallback */ }
 
+    // 2) Fallback daftar statis
     this.domainsCache = FALLBACK_DOMAINS.slice();
     this.domainsCachedAt = now;
     return this.domainsCache;
   }
 
   /* ============================================================
-     BUAT INBOX BARU
+     BUAT INBOX BARU — RETRY SAMPAI STATUS === "good"
      ============================================================ */
   async createInbox() {
     const domains = await this.getDomains();
-    const domain  = domains[Math.floor(Math.random() * domains.length)];
-    const username = 'u' + crypto.randomBytes(5).toString('hex');
+    // Acak urutan supaya tidak selalu domain pertama yang dicoba
+    const shuffled = [...domains].sort(() => Math.random() - 0.5);
+    const maxAttempts = Math.min(shuffled.length, 8);
 
-    const res = await this._request(
-      GEN_BASE + '/check_adres_validation3.php',
-      {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
-          'X-Requested-With': 'XMLHttpRequest',
-          'Origin': GEN_BASE,
-          'Referer': GEN_BASE + '/',
-        },
-        data: new URLSearchParams({ usr: username, dmn: domain }).toString(),
-        timeout: 15000,
+    let lastError = null;
+
+    for (let i = 0; i < maxAttempts; i++) {
+      const domain = shuffled[i];
+      const username = 'u' + crypto.randomBytes(5).toString('hex');
+
+      try {
+        const res = await this._request(
+          GEN_BASE + '/check_adres_validation3.php',
+          {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+              'X-Requested-With': 'XMLHttpRequest',
+              'Origin': GEN_BASE,
+              'Referer': GEN_BASE + '/',
+            },
+            data: new URLSearchParams({ usr: username, dmn: domain }).toString(),
+            timeout: 15000,
+          }
+        );
+
+        // Anti-bot / error HTTP
+        if (res.status === 503) {
+          lastError = new Error('generator.email menampilkan anti-bot interstitial (503)');
+          continue;
+        }
+        if (res.status >= 400) {
+          lastError = new Error(`generator.email HTTP ${res.status}`);
+          continue;
+        }
+
+        let json = res.data;
+        if (typeof json === 'string') {
+          const trimmed = json.trim();
+          try {
+            json = JSON.parse(trimmed);
+          } catch (_) {
+            // Respons bukan JSON — kemungkinan HTML error
+            lastError = new Error(
+              `Respons bukan JSON dari generator.email: ${trimmed.slice(0, 120)}`
+            );
+            continue;
+          }
+        }
+
+        if (json && json.status === 'good') {
+          return {
+            email: `${username}@${domain}`,
+            username,
+            domain,
+            uptime: json.uptime || null,
+          };
+        }
+
+        // status bukan "good" → domain tidak didukung, coba domain lain
+        lastError = new Error(
+          `Domain ${domain} ditolak ` +
+          `(status=${json && json.status ? json.status : 'tidak diketahui'})`
+        );
+      } catch (err) {
+        lastError = err;
       }
-    );
-
-    let json = res.data;
-    if (typeof json === 'string') {
-      try { json = JSON.parse(json); } catch (_) {}
     }
 
-    if (!json || json.status !== 'good') {
-      throw new Error(
-        `generator.email menolak alamat ${username}@${domain}: ` +
-        (json && json.message ? json.message : 'status tidak diketahui')
-      );
-    }
-
-    return {
-      email: `${username}@${domain}`,
-      username,
-      domain,
-      uptime: json.uptime || null,
-    };
+    throw lastError || new Error('Gagal membuat inbox di generator.email setelah beberapa percobaan');
   }
 
   /* ============================================================
@@ -250,20 +248,21 @@ class GeneratorEmailClient {
      ============================================================ */
   _setInboxCtx(ctx) {
     this.jar.set('inbox_ctx', encodeURIComponent(ctx));
+    this.jar.set('inbox_n', '8');
   }
 
   async _getInboxPage(ctx) {
     this._setInboxCtx(ctx);
     const res = await this._request(GEN_BASE + '/', { timeout: 15000 });
+    if (res.status === 503) {
+      throw new Error('generator.email menampilkan anti-bot interstitial (503) saat baca inbox');
+    }
     if (res.status >= 400) {
       throw new Error(`generator.email HTTP ${res.status} saat baca inbox`);
     }
     return String(res.data || '');
   }
 
-  /**
-   * Kembalikan daftar pesan (id + link) dari halaman inbox.
-   */
   async listMessages(email) {
     const [user, domain] = String(email).split('@');
     if (!user || !domain) throw new Error('Email tidak valid: ' + email);
@@ -272,9 +271,10 @@ class GeneratorEmailClient {
     const messages = [];
     const rowRe = /onclick="loadInboxClientSide\('([^']+)'\)"\s+class="([^"]*)"/g;
     let m;
+
     while ((m = rowRe.exec(html)) !== null) {
       const link = m[1].trim().replace(/^\/+|\/+$/g, '');
-      const id   = link.split('/').pop();
+      const id = link.split('/').pop();
       const segment = html.slice(rowRe.lastIndex, rowRe.lastIndex + 2500);
 
       const field = cls => {
@@ -287,17 +287,15 @@ class GeneratorEmailClient {
       messages.push({
         id,
         link,
-        sender:  field('from_div_45g45gg'),
+        sender: field('from_div_45g45gg'),
         subject: field('subj_div_45g45gg'),
-        date:    field('time_div_45g45gg'),
+        date: field('time_div_45g45gg'),
       });
     }
+
     return messages;
   }
 
-  /**
-   * Baca isi satu pesan (HTML mentah).
-   */
   async getMessageHtml(email, msgId) {
     const [user, domain] = String(email).split('@');
     return this._getInboxPage(`${domain}/${user}/${msgId}`);
@@ -308,23 +306,12 @@ class GeneratorEmailClient {
    UTILITAS
    ================================================================ */
 function nowIso() { return new Date().toISOString(); }
+function makeLog(step, message) { return { step, message, at: nowIso() }; }
 
-function makeLog(step, message) {
-  return { step, message, at: nowIso() };
-}
-
-function escapeRegExp(s) {
-  return String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
-
-/**
- * Analisis pesan: hard-skip welcome/system email, skor prioritas Firebase/Alight.
- */
 function analyzeEmail(msg) {
   const subject = String(msg.subject || '').toLowerCase();
-  const sender  = String(msg.sender || '').toLowerCase();
+  const sender = String(msg.sender || '').toLowerCase();
 
-  // Hard-skip email sistem/welcome
   const skipPatterns = [
     /welcome to /,
     /thank you for (using|joining)/,
@@ -348,13 +335,6 @@ function analyzeEmail(msg) {
   return { skip: false, score, reason: 'ok' };
 }
 
-/**
- * Ekstraksi oobCode / magic link multi-pass:
- *   1) direct URL with oobCode
- *   2) JSON field "oobCode"
- *   3) HTML-entity decoded oobCode
- *   4) base64 MIME (jika ada)
- */
 function extractMagicLink(html) {
   if (!html) return null;
 
@@ -365,17 +345,14 @@ function extractMagicLink(html) {
     .replace(/&quot;/g, '"')
     .replace(/&#39;/g, "'")
     .replace(/=3D/gi, '=')
-    .replace(/=\r?\n/g, ''); // soft break QP
+    .replace(/=\r?\n/g, '');
 
-  // 1) URL dengan oobCode
   let m = decoded.match(/https?:\/\/[^\s"'<>]*oobCode[^\s"'<>]*/i);
   if (m) return m[0];
 
-  // 2) JSON field oobCode
   m = decoded.match(/"oobCode"\s*:\s*"([^"]+)"/i);
   if (m) return m[1];
 
-  // 3) oobCode=...
   m = decoded.match(/oobCode=([A-Za-z0-9_-]+)/i);
   if (m) return m[1];
 
@@ -413,25 +390,21 @@ router.post('/', async (req, res) => {
   const client = new GeneratorEmailClient();
 
   const totalBudget = AUTO_TOTAL_BUDGET_MS;
-  const pollMax     = Math.min(AUTO_POLL_MAX_MS, totalBudget - AUTO_RESERVE_AUTH_MS);
+  const pollMax = Math.min(AUTO_POLL_MAX_MS, totalBudget - AUTO_RESERVE_AUTH_MS);
   const pollInterval = AUTO_POLL_INTERVAL_MS;
-  const deadline    = startedAt + totalBudget;
+  const deadline = startedAt + totalBudget;
 
   log.push(makeLog('init', 'Memulai aktivasi otomatis dengan generator.email'));
 
   try {
-    /* ------------------------------------------------------------
-       1) Buat alamat email di generator.email
-       ------------------------------------------------------------ */
+    /* 1) Buat alamat email */
     log.push(makeLog('email', 'Membuat alamat inbox di generator.email…'));
     const inbox = await client.createInbox();
     const email = inbox.email;
 
     log.push(makeLog('email', `Inbox dibuat: ${email} (domain: ${inbox.domain})`));
 
-    /* ------------------------------------------------------------
-       2) Kirim magic link via /api/send-link
-       ------------------------------------------------------------ */
+    /* 2) Kirim magic link */
     log.push(makeLog('send', `Mengirim magic link ke ${email}…`));
     const sendResult = await internalPost(req, '/api/send-link', { email });
 
@@ -443,9 +416,7 @@ router.post('/', async (req, res) => {
     }
     log.push(makeLog('send', 'Magic link terkirim'));
 
-    /* ------------------------------------------------------------
-       3) Polling inbox generator.email
-       ------------------------------------------------------------ */
+    /* 3) Polling inbox */
     log.push(makeLog('poll', 'Menunggu email masuk di inbox…'));
 
     let magicLink = null;
@@ -462,7 +433,6 @@ router.post('/', async (req, res) => {
         log.push(makeLog('warn', 'Gagal membaca inbox: ' + err.message));
       }
 
-      // Urutkan: skor tertinggi dulu
       const candidates = messages
         .filter(msg => !seenIds.has(msg.id))
         .map(msg => ({ ...msg, analysis: analyzeEmail(msg) }))
@@ -505,9 +475,7 @@ router.post('/', async (req, res) => {
       );
     }
 
-    /* ------------------------------------------------------------
-       4) Verifikasi via /api/verify-link
-       ------------------------------------------------------------ */
+    /* 4) Verifikasi */
     const remainingForAuth = deadline - Date.now();
     if (remainingForAuth < 1500) {
       throw new Error('Sisa waktu tidak cukup untuk verifikasi');
@@ -528,12 +496,9 @@ router.post('/', async (req, res) => {
 
     log.push(makeLog('verify', 'Verifikasi berhasil'));
 
-    /* ------------------------------------------------------------
-       5) Respons sukses
-       ------------------------------------------------------------ */
+    /* 5) Respons sukses */
     const data = {
       ...verifyResult.data,
-      // pastikan field email final dari inbox yang dibuat
       email,
       provider: 'generator.email',
       inboxUrl: `https://generator.email/${inbox.domain}/${inbox.username}`,
