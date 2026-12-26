@@ -1,11 +1,13 @@
 /*
   app/api/auto/route.js — IRGXYMODS
-  Auto activation generator.email (arsitektur 2026: inbox_ctx + WebSocket).
+  Auto activation generator.email.
   ─────────────────────────────────────────────────────────────
-  Tidak lagi memakai check_adres_validation3.php (sudah 404).
-  Inbox dibuat dengan menetapkan cookie inbox_ctx = "domain/user/".
-  Daftar domain dari /api/domains.php (X-API-Token).
-  Pesan baru ditangkap via WebSocket + fallback polling HTML.
+  Perbaikan (tanpa menambah dependency di package.json):
+    • WebSocket pakai globalThis.WebSocket (Node 22+, built-in),
+      atau require('ws') jika kebetulan terpasang.
+    • Fallback HTTP polling ke /inbox3/ (bukan GET / yang sudah SPA).
+    • Tidak crash saat load (semua require WebSocket opsional).
+    • Log menyertakan versi Node & sumber WebSocket untuk diagnosa.
   ─────────────────────────────────────────────────────────────
 */
 
@@ -14,9 +16,6 @@
 const express = require('express');
 const axios   = require('axios');
 const crypto  = require('crypto');
-
-let WebSocket = null;
-try { WebSocket = require('ws'); } catch (_) { WebSocket = null; }
 
 const router = express.Router();
 
@@ -32,6 +31,23 @@ const GEN_BASE = 'https://generator.email';
 const USER_AGENT =
   'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 ' +
   '(KHTML, like Gecko) Chrome/126.0 Safari/537.36';
+
+/* ================================================================
+   RESOLVE WEBSOCKET — Node 22+ built-in, lalu modul ws (opsional)
+   ================================================================ */
+function resolveWebSocketCtor() {
+  // 1) Node 22+ built-in WebSocket (undici)
+  if (typeof globalThis !== 'undefined' && typeof globalThis.WebSocket === 'function') {
+    return { ctor: globalThis.WebSocket, source: 'built-in' };
+  }
+  // 2) Modul 'ws' (opsional, hanya jika terpasang)
+  try {
+    const mod = require('ws');
+    if (typeof mod === 'function') return { ctor: mod, source: 'ws' };
+    if (mod && typeof mod.WebSocket === 'function') return { ctor: mod.WebSocket, source: 'ws' };
+  } catch (_) { /* tidak terpasang */ }
+  return { ctor: null, source: 'none' };
+}
 
 /* ================================================================
    COOKIE JAR
@@ -52,7 +68,7 @@ class CookieJar {
 }
 
 /* ================================================================
-   GENERATOR.EMAIL CLIENT (arsitektur terbaru)
+   GENERATOR.EMAIL CLIENT
    ================================================================ */
 class GeneratorEmailClient {
   constructor() {
@@ -60,8 +76,6 @@ class GeneratorEmailClient {
     this.domainsCache = null;
     this.domainsCachedAt = 0;
     this.apiToken = null;
-    this.user = null;
-    this.domain = null;
   }
 
   async _request(url, opts = {}) {
@@ -93,18 +107,12 @@ class GeneratorEmailClient {
     return res;
   }
 
-  /* ------------------------------------------------------------
-     Ambil daftar domain dari /api/domains.php (X-API-Token)
-     ------------------------------------------------------------ */
   async getDomains() {
     if (this.domainsCache && Date.now() - this.domainsCachedAt < 300000) {
       return this.domainsCache;
     }
 
-    // Pertama, buka halaman utama untuk mendapatkan token
-    try {
-      await this._request(GEN_BASE + '/', { timeout: 15000 });
-    } catch (_) {}
+    try { await this._request(GEN_BASE + '/', { timeout: 15000 }); } catch (_) {}
 
     let domains = [];
     try {
@@ -113,27 +121,21 @@ class GeneratorEmailClient {
           'X-API-Token': this.apiToken || '',
           'Origin': GEN_BASE,
           'Referer': GEN_BASE + '/',
+          'User-Agent': USER_AGENT,
         },
         timeout: 15000,
       });
 
       if (res.status >= 200 && res.status < 300) {
         let data = res.data;
-        if (typeof data === 'string') {
-          try { data = JSON.parse(data); } catch (_) {}
-        }
+        if (typeof data === 'string') { try { data = JSON.parse(data); } catch (_) {} }
         const list = Array.isArray(data)
           ? data
           : (data && Array.isArray(data.domains) ? data.domains : null);
-        if (list) {
-          domains = list
-            .map(d => (typeof d === 'string' ? d : d && d.domain))
-            .filter(Boolean);
-        }
+        if (list) domains = list.map(d => (typeof d === 'string' ? d : d && d.domain)).filter(Boolean);
       }
     } catch (_) {}
 
-    // Fallback domain yang masih aktif (termasuk dari UI dropdown)
     if (!domains.length) {
       domains = [
         'evoiceeeee.world', 'cunan.store', 'xmen.work', 'navermx.com',
@@ -148,10 +150,6 @@ class GeneratorEmailClient {
     return this.domainsCache;
   }
 
-  /* ------------------------------------------------------------
-     Buat inbox: pilih domain + username, lalu SET cookie inbox_ctx
-     (tidak ada endpoint POST validasi lagi)
-     ------------------------------------------------------------ */
   async createInbox() {
     const domains = await this.getDomains();
     if (!domains.length) throw new Error('Tidak ada domain aktif dari generator.email');
@@ -159,14 +157,9 @@ class GeneratorEmailClient {
     const domain = domains[Math.floor(Math.random() * domains.length)];
     const username = 'u' + crypto.randomBytes(5).toString('hex');
 
-    this.user = username;
-    this.domain = domain;
-
-    // Set inbox_ctx = "domain/user/" → ini yang "membuat" inbox
     this.jar.set('inbox_ctx', encodeURIComponent(`${domain}/${username}/`));
     this.jar.set('inbox_n', '8');
 
-    // Buka halaman untuk memastikan sesi & cookie valid (bukan POST)
     const res = await this._request(GEN_BASE + '/', { timeout: 15000 });
     if (res.status >= 400 && res.status !== 503) {
       throw new Error(`generator.email HTTP ${res.status} saat inisialisasi inbox`);
@@ -175,51 +168,29 @@ class GeneratorEmailClient {
     return { email: `${username}@${domain}`, username, domain };
   }
 
-  /* ------------------------------------------------------------
-     Baca HTML inbox (dengan inbox_ctx yang sudah di-set)
-     ------------------------------------------------------------ */
-  async fetchInboxHtml(email, msgId = null) {
+  async getMessageHtml(email, msgId) {
     const [user, domain] = String(email).split('@');
     const ctx = msgId ? `${domain}/${user}/${msgId}` : `${domain}/${user}/`;
     this.jar.set('inbox_ctx', encodeURIComponent(ctx));
-    this.jar.set('inbox_n', '8');
 
     const res = await this._request(GEN_BASE + '/', { timeout: 15000 });
-    if (res.status === 503) throw new Error('Anti-bot 503 saat baca inbox');
-    if (res.status >= 400) throw new Error(`generator.email HTTP ${res.status} saat baca inbox`);
+    if (res.status >= 400) throw new Error(`generator.email HTTP ${res.status} saat baca pesan`);
     return String(res.data || '');
   }
 
-  /* ------------------------------------------------------------
-     Parse daftar pesan dari HTML
-     ------------------------------------------------------------ */
-  parseMessagesFromHtml(html) {
-    const messages = [];
-    const rowRe = /onclick="loadInboxClientSide\('([^']+)'\)"[^>]*>([\s\S]*?)<\/tr>/gi;
-    let m;
-    while ((m = rowRe.exec(html)) !== null) {
-      const link = m[1].trim();
-      const rowHtml = m[2];
-      const id = link.split('/').pop();
-      const getText = cls => {
-        const mm = rowHtml.match(new RegExp(`class="[^"]*\\b${cls}\\b[^"]*">([\\s\\S]*?)<`, 'i'));
-        return mm ? mm[1].replace(/<[^>]+>/g, '').trim() : '';
-      };
-      messages.push({
-        id, link,
-        sender:  getText('from_div_45g45gg'),
-        subject: getText('subj_div_45g45gg'),
-        date:    getText('time_div_45g45gg'),
-      });
-    }
-    return messages;
-  }
+  /* Fallback HTTP polling via /inbox3/ */
+  async fetchInbox3(email) {
+    const [user, domain] = String(email).split('@');
+    this.jar.set('inbox_ctx', encodeURIComponent(`${domain}/${user}/`));
 
-  /* ------------------------------------------------------------
-     Ambil isi HTML satu pesan
-     ------------------------------------------------------------ */
-  async getMessageHtml(email, msgId) {
-    return this.fetchInboxHtml(email, msgId);
+    const res = await this._request(GEN_BASE + '/inbox3/', {
+      headers: { 'Referer': GEN_BASE + '/' },
+      timeout: 15000,
+    });
+
+    if (res.status === 503) throw new Error('Anti-bot 503 pada /inbox3/');
+    if (res.status >= 400) throw new Error(`/inbox3/ HTTP ${res.status}`);
+    return String(res.data || '');
   }
 }
 
@@ -271,82 +242,118 @@ async function internalPost(req, pathname, body) {
 }
 
 /* ================================================================
-   WEBSOCKET WAIT (opsional jika 'ws' terpasang)
+   WEBSOCKET WAIT — pakai built-in (Node 22+) atau modul ws
    ================================================================ */
-function waitForMailWs(email, client, deadline, seenIds) {
-  if (!WebSocket) return Promise.resolve(null);
+function waitForMailWs(email, client, deadline, seenIds, log) {
+  const wsResolve = resolveWebSocketCtor();
+  if (!wsResolve.ctor) {
+    log.push(makeLog('warn',
+      'WebSocket tidak tersedia. Node ' + process.version +
+      ' tanpa modul ws. Upgrade ke Node 22+ di Vercel atau install ws.'
+    ));
+    return Promise.resolve(null);
+  }
 
   return new Promise((resolve) => {
     let settled = false;
     const finish = (val) => { if (!settled) { settled = true; resolve(val); } };
 
+    const wsUrl = `wss://generator.email/notificon/ws?email=${encodeURIComponent(email)}`;
     let ws;
+
     try {
-      ws = new WebSocket(
-        `wss://generator.email/notificon/ws?email=${encodeURIComponent(email)}`,
-        { headers: { 'User-Agent': USER_AGENT, 'Origin': 'https://generator.email' } }
-      );
-    } catch (_) { return finish(null); }
+      if (wsResolve.source === 'ws') {
+        ws = new wsResolve.ctor(wsUrl, {
+          headers: { 'User-Agent': USER_AGENT, 'Origin': 'https://generator.email' },
+        });
+      } else {
+        ws = new wsResolve.ctor(wsUrl);
+        try { ws.binaryType = 'text'; } catch (_) {}
+      }
+    } catch (err) {
+      log.push(makeLog('warn', 'Gagal membuat WebSocket: ' + (err && err.message)));
+      return finish(null);
+    }
 
     const timer = setTimeout(() => {
-      try { ws.terminate(); } catch (_) {}
+      try { ws.close && ws.close(); ws.terminate && ws.terminate(); } catch (_) {}
       finish(null);
     }, Math.max(0, deadline - Date.now()));
 
-    ws.on('message', async (data) => {
+    const onMessage = async (raw) => {
       try {
-        const msg = JSON.parse(data.toString());
-        if (msg && msg.type === 'mail' && msg.link) {
+        const text = typeof raw === 'string' ? raw : String(raw);
+        const msg = JSON.parse(text);
+        if (msg && msg.link) {
           const id = String(msg.link).split('/').pop();
           if (!seenIds.has(id)) {
             seenIds.add(id);
+            log.push(makeLog('mail', `Sinyal email baru (id: ${id})`));
             try {
               const html = await client.getMessageHtml(email, id);
               const link = extractMagicLink(html);
               if (link) {
                 clearTimeout(timer);
-                try { ws.terminate(); } catch (_) {}
+                try { ws.close && ws.close(); ws.terminate && ws.terminate(); } catch (_) {}
                 finish(link);
+              } else {
+                log.push(makeLog('extract', 'Email diterima tapi tidak ada oobCode'));
               }
-            } catch (_) {}
+            } catch (err) {
+              log.push(makeLog('warn', 'Gagal baca pesan via WS: ' + (err && err.message)));
+            }
           }
         }
-      } catch (_) {}
-    });
-    ws.on('error', () => { clearTimeout(timer); finish(null); });
-    ws.on('close', () => { clearTimeout(timer); finish(null); });
+      } catch (_) { /* pesan bukan JSON */ }
+    };
+
+    if (wsResolve.source === 'ws') {
+      ws.on('open',  () => log.push(makeLog('poll', 'WebSocket terhubung (' + wsResolve.source + ')…')));
+      ws.on('message', onMessage);
+      ws.on('error', (err) => {
+        log.push(makeLog('warn', 'WebSocket error: ' + (err && err.message)));
+        clearTimeout(timer); finish(null);
+      });
+      ws.on('close', () => { clearTimeout(timer); finish(null); });
+    } else {
+      ws.addEventListener('open',  () => log.push(makeLog('poll', 'WebSocket terhubung (built-in)…')));
+      ws.addEventListener('message', (ev) => onMessage(ev && ev.data));
+      ws.addEventListener('error', (ev) => {
+        log.push(makeLog('warn', 'WebSocket error: ' + (ev && ev.message || 'unknown')));
+        clearTimeout(timer); finish(null);
+      });
+      ws.addEventListener('close', () => { clearTimeout(timer); finish(null); });
+    }
   });
 }
 
 /* ================================================================
-   HTTP POLLING (fallback tanpa ws)
+   HTTP FALLBACK via /inbox3/
    ================================================================ */
-async function waitForMailHttp(email, client, deadline, pollInterval, seenIds, log) {
+async function waitForMailInbox3(email, client, deadline, pollInterval, seenIds, log) {
   while (Date.now() < deadline) {
-    let messages = [];
+    let html = '';
     try {
-      const html = await client.fetchInboxHtml(email);
-      messages = client.parseMessagesFromHtml(html);
+      html = await client.fetchInbox3(email);
     } catch (err) {
-      log.push(makeLog('warn', 'Gagal membaca inbox (HTTP): ' + err.message));
+      log.push(makeLog('warn', 'Fallback /inbox3/ gagal: ' + (err && err.message)));
     }
 
-    const candidates = messages
-      .filter(m => !seenIds.has(m.id))
-      .map(m => ({ ...m, analysis: analyzeEmail(m) }))
-      .filter(m => !m.analysis.skip)
-      .sort((a, b) => b.analysis.score - a.analysis.score);
-
-    for (const msg of candidates) {
-      seenIds.add(msg.id);
-      log.push(makeLog('mail', `Email baru: "${msg.subject}" dari ${msg.sender}`));
-      try {
-        const html = await client.getMessageHtml(email, msg.id);
-        const link = extractMagicLink(html);
-        if (link) { log.push(makeLog('extract', 'Magic link ditemukan')); return link; }
-        log.push(makeLog('extract', 'Tidak ada oobCode di pesan ini, lanjut…'));
-      } catch (err) {
-        log.push(makeLog('warn', 'Gagal baca isi pesan: ' + err.message));
+    const rowRe = /onclick="loadInboxClientSide\('([^']+)'\)"/g;
+    let m;
+    while ((m = rowRe.exec(html)) !== null) {
+      const link = m[1].trim();
+      const id = link.split('/').pop();
+      if (!seenIds.has(id)) {
+        seenIds.add(id);
+        log.push(makeLog('mail', `Fallback menemukan pesan (id: ${id})`));
+        try {
+          const msgHtml = await client.getMessageHtml(email, id);
+          const magicLink = extractMagicLink(msgHtml);
+          if (magicLink) return magicLink;
+        } catch (err) {
+          log.push(makeLog('warn', 'Gagal baca pesan fallback: ' + (err && err.message)));
+        }
       }
     }
 
@@ -367,10 +374,13 @@ router.post('/', async (req, res) => {
   const deadline     = startedAt + AUTO_TOTAL_BUDGET_MS;
   const pollDeadline = Math.min(deadline, startedAt + AUTO_POLL_MAX_MS);
 
-  log.push(makeLog('init', `Memulai aktivasi otomatis (WS: ${WebSocket ? 'aktif' : 'fallback HTTP polling'})`));
+  const wsInfo = resolveWebSocketCtor();
+  log.push(makeLog('init',
+    `Memulai aktivasi otomatis · Node ${process.version} · WebSocket: ${wsInfo.source}`
+  ));
 
   try {
-    // 1) Buat alamat email (tanpa endpoint POST)
+    // 1) Buat alamat email
     log.push(makeLog('email', 'Membuat alamat inbox di generator.email…'));
     const inbox = await client.createInbox();
     const email = inbox.email;
@@ -384,46 +394,32 @@ router.post('/', async (req, res) => {
     }
     log.push(makeLog('send', 'Magic link terkirim'));
 
-    // 3) Cari magic link
+    // 3) Tangkap magic link — WS dulu, fallback /inbox3/
     log.push(makeLog('poll', 'Menunggu email masuk di inbox…'));
     const seenIds = new Set();
+
     let magicLink = null;
 
-    // 3a) Cek HTML awal
-    try {
-      const htmlInit = await client.fetchInboxHtml(email);
-      const initMessages = client.parseMessagesFromHtml(htmlInit);
-      const initCandidates = initMessages
-        .map(m => ({ ...m, analysis: analyzeEmail(m) }))
-        .filter(m => !m.analysis.skip)
-        .sort((a, b) => b.analysis.score - a.analysis.score);
-      for (const msg of initCandidates) {
-        seenIds.add(msg.id);
-        log.push(makeLog('mail', `Email awal: "${msg.subject}" dari ${msg.sender}`));
-        const html = await client.getMessageHtml(email, msg.id);
-        const link = extractMagicLink(html);
-        if (link) { magicLink = link; log.push(makeLog('extract', 'Magic link ditemukan di inbox awal')); break; }
-      }
-    } catch (err) {
-      log.push(makeLog('warn', 'Cek inbox awal gagal: ' + err.message));
+    if (wsInfo.ctor) {
+      magicLink = await waitForMailWs(email, client, pollDeadline, seenIds, log);
     }
 
-    // 3b) WebSocket real-time
-    if (!magicLink && WebSocket) {
-      log.push(makeLog('poll', 'Menunggu email baru (WebSocket)…'));
-      magicLink = await waitForMailWs(email, client, pollDeadline, seenIds);
-    }
-
-    // 3c) Fallback HTTP polling
     if (!magicLink) {
-      log.push(makeLog('poll', 'Fallback HTTP polling…'));
+      log.push(makeLog('poll', 'Fallback HTTP polling /inbox3/…'));
       const remaining = Math.max(0, pollDeadline - Date.now());
       if (remaining > 1000) {
-        magicLink = await waitForMailHttp(email, client, pollDeadline, AUTO_POLL_INTERVAL_MS, seenIds, log);
+        magicLink = await waitForMailInbox3(email, client, pollDeadline, AUTO_POLL_INTERVAL_MS, seenIds, log);
       }
     }
 
-    if (!magicLink) throw new Error('Tidak menemukan magic link dalam batas waktu.');
+    if (!magicLink) {
+      throw new Error(
+        'Tidak menemukan magic link dalam batas waktu. ' +
+        (wsInfo.ctor
+          ? 'WebSocket aktif tapi tidak ada sinyal email masuk — cek koneksi/rate-limit generator.email.'
+          : 'WebSocket tidak tersedia: butuh Node 22+ (built-in) atau install modul ws.')
+      );
+    }
 
     // 4) Verifikasi
     if (deadline - Date.now() < 1500) throw new Error('Sisa waktu tidak cukup untuk verifikasi');
