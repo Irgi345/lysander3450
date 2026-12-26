@@ -3,10 +3,10 @@
   Auto activation menggunakan generator.email (satu-satunya provider email).
   ─────────────────────────────────────────────────────────────
   Perbaikan:
-    • createInbox() sekarang RETRY beberapa domain sampai status === "good".
-    • Domain diambil dari cur_domain di halaman utama (paling akurat)
-      + fallback daftar domain yang diketahui aktif.
-    • Tangani respons non-JSON / 503 anti-bot tanpa crash.
+    • Domain diambil dinamis dari cur_domain + /api/domains.php (X-API-Token).
+    • Fallback ke daftar domain aktif (termasuk yang tampil di dropdown UI).
+    • createInbox() retry lintas domain sampai status === "good".
+    • Baca inbox pakai cookie inbox_ctx = "domain/user/".
   ─────────────────────────────────────────────────────────────
 */
 
@@ -34,8 +34,24 @@ const USER_AGENT =
   'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 ' +
   '(KHTML, like Gecko) Chrome/126.0 Safari/537.36';
 
-// Domain fallback yang masih aktif (update bila perlu)
+// Daftar domain aktif (termasuk yang tampil di dropdown UI generator.email)
 const FALLBACK_DOMAINS = [
+  'evoiceeeee.world',
+  'cunan.store',
+  'xmen.work',
+  'navermx.com',
+  'ggezme.shop',
+  'fastnodo.click',
+  'hiverun.io',
+  'quicksend17.click',
+  'hjvj.beer',
+  'gmaail.icu',
+  'qwertyhandsome.net',
+  'cuongaquarium.com',
+  'a-ay.com',
+  'yongdan-hstn.best',
+  'ktzu.tech',
+  // tambahan cadangan
   'sentra-premium.com',
   'starcheck.in',
   'yellofdf2.click',
@@ -54,7 +70,6 @@ const FALLBACK_DOMAINS = [
   'hilmipremindo.com',
   'capcut.space',
   'boxmail1.com',
-  'kawneha.site',
   'banri.xyz',
 ];
 
@@ -85,6 +100,7 @@ class GeneratorEmailClient {
     this.jar = new CookieJar();
     this.domainsCache = null;
     this.domainsCachedAt = 0;
+    this.apiToken = null;
   }
 
   async _request(url, opts = {}) {
@@ -113,6 +129,13 @@ class GeneratorEmailClient {
 
     this.jar.absorb(res.headers['set-cookie']);
 
+    // Ekstrak api-token dari meta tag jika belum punya
+    if (!this.apiToken && res.data && typeof res.data === 'string') {
+      const m = res.data.match(/<meta\s+name=["']api-token["']\s+content=["']([^"']+)["']/i);
+      if (m && m[1]) this.apiToken = m[1].trim();
+    }
+
+    // Redirect manual
     if ([301, 302, 303, 307, 308].includes(res.status)) {
       const loc = res.headers.location;
       if (loc) {
@@ -133,7 +156,7 @@ class GeneratorEmailClient {
   }
 
   /* ============================================================
-     DAFTAR DOMAIN — ambil cur_domain dari halaman utama dulu
+     DAFTAR DOMAIN — cur_domain + /api/domains.php + fallback
      ============================================================ */
   async getDomains() {
     const now = Date.now();
@@ -141,39 +164,68 @@ class GeneratorEmailClient {
       return this.domainsCache;
     }
 
-    // 1) Coba cur_domain dari halaman utama
+    const collected = new Set();
+
+    // 1) Ambil halaman utama untuk cur_domain + api-token
     try {
       const page = await this._request(GEN_BASE + '/', { timeout: 15000 });
-      if (page.status === 503) {
-        // anti-bot interstitial — lanjut ke fallback
-      } else if (page.status >= 200 && page.status < 300) {
+      if (page.status >= 200 && page.status < 300) {
         const html = String(page.data || '');
         const m = html.match(/cur_domain\s*:\s*["']([^"']+)["']/i);
         if (m && m[1]) {
           const dom = m[1].trim().toLowerCase();
-          if (dom && /^[a-z0-9.-]+\.[a-z]{2,}$/i.test(dom)) {
-            this.domainsCache = [dom, ...FALLBACK_DOMAINS.filter(d => d !== dom)];
-            this.domainsCachedAt = now;
-            return this.domainsCache;
+          if (/^[a-z0-9.-]+\.[a-z]{2,}$/i.test(dom)) collected.add(dom);
+        }
+      }
+    } catch (_) { /* lanjut */ }
+
+    // 2) Coba /api/domains.php dengan X-API-Token
+    try {
+      if (this.apiToken) {
+        const res = await this._request(GEN_BASE + '/api/domains.php', {
+          headers: {
+            'X-API-Token': this.apiToken,
+            'Origin': GEN_BASE,
+            'Referer': GEN_BASE + '/',
+          },
+          timeout: 15000,
+        });
+
+        if (res.status >= 200 && res.status < 300) {
+          let data = res.data;
+          if (typeof data === 'string') {
+            try { data = JSON.parse(data); } catch (_) {}
+          }
+          const list = Array.isArray(data)
+            ? data
+            : (data && Array.isArray(data.domains) ? data.domains : null);
+
+          if (list) {
+            for (const d of list) {
+              const dom = typeof d === 'string' ? d : d && d.domain;
+              if (dom && /^[a-z0-9.-]+\.[a-z]{2,}$/i.test(dom)) collected.add(dom.toLowerCase());
+            }
           }
         }
       }
-    } catch (_) { /* lanjut fallback */ }
+    } catch (_) { /* lanjut */ }
 
-    // 2) Fallback daftar statis
-    this.domainsCache = FALLBACK_DOMAINS.slice();
+    // 3) Gabungkan dengan fallback statis
+    for (const d of FALLBACK_DOMAINS) collected.add(d);
+
+    this.domainsCache = [...collected];
     this.domainsCachedAt = now;
     return this.domainsCache;
   }
 
   /* ============================================================
-     BUAT INBOX BARU — RETRY SAMPAI STATUS === "good"
+     BUAT INBOX BARU — RETRY LINTAS DOMAIN SAMPAI "good"
      ============================================================ */
   async createInbox() {
     const domains = await this.getDomains();
-    // Acak urutan supaya tidak selalu domain pertama yang dicoba
+    // Acak agar tidak selalu mencoba domain yang sama
     const shuffled = [...domains].sort(() => Math.random() - 0.5);
-    const maxAttempts = Math.min(shuffled.length, 8);
+    const maxAttempts = Math.min(shuffled.length, 12);
 
     let lastError = null;
 
@@ -197,7 +249,6 @@ class GeneratorEmailClient {
           }
         );
 
-        // Anti-bot / error HTTP
         if (res.status === 503) {
           lastError = new Error('generator.email menampilkan anti-bot interstitial (503)');
           continue;
@@ -213,7 +264,6 @@ class GeneratorEmailClient {
           try {
             json = JSON.parse(trimmed);
           } catch (_) {
-            // Respons bukan JSON — kemungkinan HTML error
             lastError = new Error(
               `Respons bukan JSON dari generator.email: ${trimmed.slice(0, 120)}`
             );
@@ -230,7 +280,6 @@ class GeneratorEmailClient {
           };
         }
 
-        // status bukan "good" → domain tidak didukung, coba domain lain
         lastError = new Error(
           `Domain ${domain} ditolak ` +
           `(status=${json && json.status ? json.status : 'tidak diketahui'})`
@@ -244,7 +293,7 @@ class GeneratorEmailClient {
   }
 
   /* ============================================================
-     BACA INBOX
+     BACA INBOX — cookie inbox_ctx = "domain/user/"
      ============================================================ */
   _setInboxCtx(ctx) {
     this.jar.set('inbox_ctx', encodeURIComponent(ctx));
