@@ -3,13 +3,15 @@
   ║  IRGXYMODS — AUTO PREMIUM ENGINE                                         ║
   ║  File        : app/api/auto/route.js                                     ║
   ║  Endpoint    : POST /api/auto                                            ║
-  ║  Version     : 24.0.0 — SUPER MAX (Natural Random Username)              ║
+  ║  Version     : 25.0.0 — SINGLE PROVIDER (Neverla Mail ONLY)              ║
   ╠══════════════════════════════════════════════════════════════════════════╣
-  ║  Perbaikan v24 (dari v23):                                               ║
-  ║    • Hapus hardcode prefix "neo" pada generator email                    ║
-  ║    • randomUsername(): huruf+angka acak natural, diawali huruf           ║
-  ║    • Optional env AUTO_EMAIL_PREFIX (default kosong/random natural)      ║
-  ║    • Semua field & kontrak API v23 dipertahankan                         ║
+  ║  Perubahan v25 (dari v24):                                               ║
+  ║    • HAPUS TOTAL: receivemail.dev, mydisposable.email                    ║
+  ║    • SATU-SATUNYA provider: Neverla (mail.neverla.web.id)                ║
+  ║    • Hardening Neverla: multi-shape JSON, inline body-first,             ║
+  ║      fallback domain, 4 kandidat endpoint detail, retry domain           ║
+  ║    • maxPollPerProviderMs default 55s (single provider pakai full budget)║
+  ║    • Kontrak response POST /api/auto 100% sama dengan v24                ║
   ╚══════════════════════════════════════════════════════════════════════════╝
 */
 
@@ -49,7 +51,7 @@ function readInt(envKey, defaultValue, min, max) {
 
 const CONFIG = {
   totalBudgetMs:           readInt('AUTO_TOTAL_BUDGET_MS', 58000, 15000, 290000),
-  maxPollPerProviderMs:    readInt('AUTO_POLL_MAX_MS', 22000, 8000, 60000),
+  maxPollPerProviderMs:    readInt('AUTO_POLL_MAX_MS',     55000, 8000, 60000),   // v25: naik dari 22000
   pollIntervalMs:          readInt('AUTO_POLL_INTERVAL_MS', 2500, 1500, 5000),
   fetchTimeoutMs:          readInt('AUTO_FETCH_TIMEOUT_MS', 10000, 3000, 15000),
   reserveAuthMs:           readInt('AUTO_RESERVE_AUTH_MS', 10000, 5000, 20000),
@@ -61,6 +63,8 @@ const CONFIG = {
 };
 
 const EMAIL_PREFIX = String(process.env.AUTO_EMAIL_PREFIX || '').trim().toLowerCase();
+const NEVERLA_API  = 'https://mail.neverla.web.id/v1';
+const NEVERLA_FALLBACK_DOMAIN = String(process.env.AUTO_NEVERLA_FALLBACK_DOMAIN || 'neverla.web.id').trim();
 
 const BASE_HEADERS = {
   accept: 'application/json, text/plain, */*',
@@ -76,12 +80,11 @@ function isoNow() { return new Date().toISOString(); }
 function toSeconds(ms) { return Math.round(ms / 1000); }
 function hostOf(url) { try { return new URL(url).hostname; } catch (_) { return String(url); } }
 
-// v24: username natural tanpa prefix "neo" hardcoded
+// v25: username natural, tetap tanpa prefix "neo" hardcoded
 function randomUsername(len = 10) {
   const letters = 'abcdefghijklmnopqrstuvwxyz';
   const alnum   = 'abcdefghijklmnopqrstuvwxyz0123456789';
 
-  // Jika env AUTO_EMAIL_PREFIX diisi, pakai itu + random pendek
   if (EMAIL_PREFIX) {
     const cleanPrefix = EMAIL_PREFIX.replace(/[^a-z0-9]/g, '').slice(0, 12) || 'user';
     const restLen = Math.max(3, Math.min(8, len - cleanPrefix.length));
@@ -92,7 +95,6 @@ function randomUsername(len = 10) {
     return cleanPrefix + rest;
   }
 
-  // Default: diawali huruf, lalu campuran huruf+angka
   const first = letters[crypto.randomInt(letters.length)];
   let out = first;
   for (let i = 1; i < len; i++) {
@@ -102,43 +104,22 @@ function randomUsername(len = 10) {
 }
 
 /* ═══════════════════════════════════════════════════════════════════════════
-   BAGIAN 4 — INBOX URL BUILDER
+   BAGIAN 4 — INBOX URL (SINGLE PROVIDER: NEVERLA)
    ═══════════════════════════════════════════════════════════════════════════ */
-function buildInboxUrl(provider, address, account) {
-  if (account && typeof account.inboxUrl === 'string' && account.inboxUrl) {
-    return account.inboxUrl;
-  }
-  const p = String(provider || '').toLowerCase();
+function buildInboxUrl(address) {
   const e = encodeURIComponent(String(address || ''));
-  const inboxMap = {
-    'neverla':      `https://mail.neverla.web.id/?address=${e}`,
-    'mydisposable': `https://mydisposable.email/?address=${e}`,
-    'receivemail':  'https://receivemail.dev/',
-    'mail.tm':      'https://mail.tm/',
-    'mail.gw':      'https://mail.gw/',
-    'guerrilla':    'https://www.guerrillamail.com/inbox',
-    'maildrop':     `https://maildrop.cc/inbox/${e}`,
-    'tempmail.lol': 'https://tempmail.lol/',
-    'nenzmail':     'https://nenzmail.com/',
-    'tempboxy':     'https://tempboxy.com/',
-  };
-  return inboxMap[p] || null;
+  return `https://mail.neverla.web.id/?address=${e}`;
 }
 
 /* ═══════════════════════════════════════════════════════════════════════════
-   BAGIAN 5 — HTTP HELPER
+   BAGIAN 5 — HTTP HELPER (AbortController, dual timeout)
    ═══════════════════════════════════════════════════════════════════════════ */
-async function fetchRaw(url, options = {}, timeoutMs = CONFIG.fetchTimeoutMs, cookieJar = null) {
+async function fetchRaw(url, options = {}, timeoutMs = CONFIG.fetchTimeoutMs) {
   const controller = new AbortController();
   const timer = setTimeout(() => { try { controller.abort(); } catch (_) { /* noop */ } }, timeoutMs);
-  const headers = { ...(options.headers || {}) };
-  if (cookieJar) {
-    const cookieHeader = cookieJar.headerValue();
-    if (cookieHeader) headers.cookie = cookieHeader;
-  }
+  const headers = { ...BASE_HEADERS, ...(options.headers || {}) };
   try {
     const response = await fetch(url, { ...options, headers, signal: controller.signal });
-    if (cookieJar) cookieJar.updateFromResponse(response);
     const text = await response.text();
     return {
       ok: response.ok,
@@ -157,8 +138,8 @@ async function fetchRaw(url, options = {}, timeoutMs = CONFIG.fetchTimeoutMs, co
   }
 }
 
-async function fetchJson(url, options = {}, timeoutMs = CONFIG.fetchTimeoutMs, cookieJar = null) {
-  const raw = await fetchRaw(url, options, timeoutMs, cookieJar);
+async function fetchJson(url, options = {}, timeoutMs = CONFIG.fetchTimeoutMs) {
+  const raw = await fetchRaw(url, options, timeoutMs);
   const host = hostOf(url);
   const trimmed = (raw.text || '').trim();
 
@@ -204,10 +185,11 @@ function stripHtmlTags(html) {
 const BODY_TEXT_KEYS = [
   'body_text', 'textBody', 'text_body', 'bodyText', 'plain', 'plainText',
   'text', 'body', 'content', 'raw', 'snippet', 'preview', 'message',
+  'text_content', 'textContent', 'rawBody',
 ];
 const BODY_HTML_KEYS = [
   'body_html', 'htmlBody', 'html_body', 'bodyHtml', 'html', 'htmlContent',
-  'html_content', 'bodyHtmlContent',
+  'html_content', 'bodyHtmlContent', 'htmlBodyContent',
 ];
 
 function collectBodyFromObject(obj, depth = 0) {
@@ -227,7 +209,7 @@ function collectBodyFromObject(obj, depth = 0) {
     }
   }
 
-  for (const wrapper of ['data', 'message', 'email', 'mail', 'item', 'result']) {
+  for (const wrapper of ['data', 'message', 'email', 'mail', 'item', 'result', 'payload']) {
     if (obj[wrapper] && typeof obj[wrapper] === 'object') {
       const nested = collectBodyFromObject(obj[wrapper], depth + 1);
       if (nested) parts.push(nested);
@@ -249,20 +231,19 @@ function isEffectivelyEmpty(body) {
 }
 
 /* ═══════════════════════════════════════════════════════════════════════════
-   BAGIAN 7 — ANALISIS & SKOR EMAIL
+   BAGIAN 7 — ANALISIS & SKOR EMAIL (hard-skip welcome/system)
    ═══════════════════════════════════════════════════════════════════════════ */
 const SYSTEM_SENDER_HINTS = [
-  'guerrillamail', 'mail.tm', 'mail.gw', 'grabmail', 'catchmail',
-  'maildrop', 'dropmail', 'mail.td', 'tempmail.lol', 'neverla',
-  'mydisposable', 'emailfake', 'sharklasers', 'grr.la',
-  'receivemail', 'tempboxy', 'nenzmail', 'tempmail.ing',
-  'emptyinbox', 'phobomail', 'plainlykit',
+  'neverla', 'mail.neverla',           // pengirim sistem Neverla sendiri
+  'noreply@neverla', 'no-reply@neverla',
+  'mailer-daemon', 'postmaster',
 ];
 
 const WELCOME_SUBJECT_PATTERNS = [
   /^welcome\b/i, /selamat datang/i, /thank you for using/i,
   /random user/i, /your temp/i, /account created/i,
   /email created/i, /disposable/i, /spam fighter/i,
+  /verify your neverla/i,
 ];
 
 const PRIORITY_SENDER_HINTS = [
@@ -282,8 +263,9 @@ function analyzeEmail(message) {
   const snippet = String(message.snippet || '');
   const combined = `${subject} ${snippet}`.toLowerCase();
 
+  // Skip pengirim sistem NEVERLA (welcome email dari provider)
   if (SYSTEM_SENDER_HINTS.some(hint => from.includes(hint))) {
-    return { score: -100, reason: `pengirim sistem (${from.slice(0, 40)})` };
+    return { score: -100, reason: `pengirim sistem Neverla (${from.slice(0, 40)})` };
   }
 
   const looksWelcome = WELCOME_SUBJECT_PATTERNS.some(p => p.test(subject) || p.test(snippet));
@@ -396,107 +378,129 @@ function extractOobCode(input) {
 }
 
 /* ═══════════════════════════════════════════════════════════════════════════
-   BAGIAN 9 — PROVIDER EMAIL (3 provider terbukti)
+   BAGIAN 9 — PROVIDER TUNGGAL: NEVERLA MAIL
    ═══════════════════════════════════════════════════════════════════════════ */
 
-/* ── 9.1 Receivemail.dev (alamat dari API provider) ──────────────────────── */
-async function createReceivemail() {
-  const create = await fetchJson('https://receivemail.dev/mailboxes', {
-    method: 'POST',
-    headers: { ...BASE_HEADERS, 'content-type': 'application/json' },
-    body: JSON.stringify({ ttlMinutes: 30 }),
-  });
-  if (!create || !create.address || !create.secret) {
-    throw new Error('receivemail: gagal membuat mailbox');
-  }
-  const address = create.address;
-  const secret = create.secret;
-  const authHeaders = { ...BASE_HEADERS, authorization: `Bearer ${secret}` };
-  const baseUrl = 'https://receivemail.dev/mailboxes/' + encodeURIComponent(address);
+/* Helper: ambil daftar domain publik Neverla (multi-shape) */
+async function fetchNeverlaDomain() {
+  const endpoints = [
+    `${NEVERLA_API}/domains`,
+    `${NEVERLA_API}/domain`,
+    `${NEVERLA_API}/public/domains`,
+    `${NEVERLA_API}/domains/public`,
+  ];
 
-  function normalizeMessage(raw) {
-    if (!raw || typeof raw !== 'object') return null;
-    const id = raw.id || raw.message_id || raw.received_at || raw.subject;
-    if (id == null) return null;
-    return {
-      id,
-      from: raw.from_address || raw.from || raw.sender || '',
-      subject: raw.subject || '',
-      snippet: raw.snippet || raw.preview || raw.body_text || raw.text || '',
-    };
+  for (const url of endpoints) {
+    try {
+      const resp = await fetchJson(url, { headers: BASE_HEADERS });
+      let list = [];
+
+      if (Array.isArray(resp)) list = resp;
+      else if (resp && Array.isArray(resp.public)) list = resp.public;
+      else if (resp && Array.isArray(resp.domains)) list = resp.domains;
+      else if (resp && Array.isArray(resp.data)) list = resp.data;
+      else if (resp && resp.data && Array.isArray(resp.data.domains)) list = resp.data.domains;
+
+      // Normalisasi: string atau objek {domain|name|hostname}
+      const cleaned = list
+        .map(d => (typeof d === 'string' ? d : (d && (d.domain || d.name || d.hostname || d.host))))
+        .map(s => (typeof s === 'string' ? s.trim().toLowerCase() : ''))
+        .filter(Boolean);
+
+      if (cleaned.length) return cleaned[0];
+    } catch (_) { /* coba endpoint berikutnya */ }
   }
+
+  return null;
+}
+
+/* Helper: parse list payload Neverla menjadi array message (multi-shape) */
+function extractMessageArray(data) {
+  if (!data) return [];
+  if (Array.isArray(data)) return data;
+  if (Array.isArray(data.messages)) return data.messages;
+  if (Array.isArray(data.data)) return data.data;
+  if (Array.isArray(data.emails)) return data.emails;
+  if (Array.isArray(data.items)) return data.items;
+  if (Array.isArray(data.list)) return data.list;
+  if (data.data && Array.isArray(data.data.messages)) return data.data.messages;
+  return [];
+}
+
+/* Helper: normalisasi 1 message item (preserve raw untuk inline-extract) */
+function normalizeNeverlaMessage(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const id = raw.id != null ? raw.id
+           : raw.message_id != null ? raw.message_id
+           : raw._id != null ? raw._id
+           : raw.uid != null ? raw.uid
+           : raw.received_at != null ? raw.received_at
+           : null;
+  if (id == null) return null;
 
   return {
-    provider: 'receivemail',
-    address,
-    pollIntervalMs: CONFIG.pollIntervalMs,
-
-    async listMessages() {
-      const data = await fetchJson(`${baseUrl}/messages`, { headers: authHeaders });
-      const list = (data && (data.messages || data.data)) || [];
-      return list.map(normalizeMessage).filter(Boolean);
-    },
-
-    async fetchMessageContent(id) {
-      try {
-        const detail = await fetchJson(`${baseUrl}/messages/${encodeURIComponent(id)}`, { headers: authHeaders });
-        const body = collectBodyFromObject(detail);
-        if (!isEffectivelyEmpty(body)) return body;
-      } catch (_) { /* fallback */ }
-
-      try {
-        const data = await fetchJson(`${baseUrl}/messages`, { headers: authHeaders });
-        const list = (data && (data.messages || data.data)) || [];
-        const msg = list.find(m => (m.id || m.message_id || m.received_at || m.subject) === id);
-        if (msg) {
-          const body = collectBodyFromObject(msg);
-          if (!isEffectivelyEmpty(body)) return body;
-        }
-      } catch (_) { /* noop */ }
-
-      return '';
-    },
+    id,
+    from:    raw.from || raw.sender || raw.from_address || raw.from_email || raw.fromAddress || '',
+    subject: raw.subject || raw.title || '',
+    snippet: raw.snippet || raw.preview || raw.body_text || raw.text || raw.body || '',
+    _raw:    raw,     // v25: simpan objek asli untuk inline body-extract
   };
 }
 
-/* ── 9.2 Neverla Mail (v24: username natural) ────────────────────────────── */
-const NEVERLA_API = 'https://mail.neverla.web.id/v1';
-
+/* ═══════════════════════════════════════════════════════════════════════════
+   BAGIAN 9A — createNeverlaMail (v25 hardened)
+   ═══════════════════════════════════════════════════════════════════════════ */
 async function createNeverlaMail() {
-  const domainsResp = await fetchJson(`${NEVERLA_API}/domains`, { headers: BASE_HEADERS });
-  const publicDomains = (domainsResp && Array.isArray(domainsResp.public)) ? domainsResp.public : [];
-  if (!publicDomains.length) throw new Error('neverla: tidak ada domain publik');
-  const domain = publicDomains[0];
-  const address = `${randomUsername(10)}@${domain}`; // ← tidak lagi "neo..."
+  const domain = await fetchNeverlaDomain() || NEVERLA_FALLBACK_DOMAIN;
+  const address = `${randomUsername(10)}@${domain}`;
+
+  const baseListUrls = [
+    `${NEVERLA_API}/mailbox?address=${encodeURIComponent(address)}`,
+    `${NEVERLA_API}/inbox?address=${encodeURIComponent(address)}`,
+    `${NEVERLA_API}/messages?address=${encodeURIComponent(address)}`,
+  ];
+
+  const baseDetailUrlFactories = [
+    (id) => `${NEVERLA_API}/mailbox/message?address=${encodeURIComponent(address)}&id=${encodeURIComponent(id)}`,
+    (id) => `${NEVERLA_API}/mailbox/messages/${encodeURIComponent(id)}?address=${encodeURIComponent(address)}`,
+    (id) => `${NEVERLA_API}/message?id=${encodeURIComponent(id)}&address=${encodeURIComponent(address)}`,
+    (id) => `${NEVERLA_API}/messages/${encodeURIComponent(id)}?address=${encodeURIComponent(address)}`,
+    (id) => `${NEVERLA_API}/mailbox/${encodeURIComponent(id)}?address=${encodeURIComponent(address)}`,
+  ];
 
   return {
     provider: 'neverla',
     address,
     pollIntervalMs: CONFIG.pollIntervalMs,
 
+    /* Ambil daftar pesan — multi endpoint + multi shape + normalisasi */
     async listMessages() {
-      const data = await fetchJson(
-        `${NEVERLA_API}/mailbox?address=${encodeURIComponent(address)}`,
-        { headers: BASE_HEADERS }
-      );
-      const messages = (data && Array.isArray(data.messages)) ? data.messages
-                     : (data && Array.isArray(data.data)) ? data.data : [];
-      return messages.map(msg => ({
-        id: msg.id != null ? msg.id : msg.message_id,
-        from: msg.from || msg.sender || msg.from_address || '',
-        subject: msg.subject || '',
-        snippet: msg.snippet || msg.preview || msg.body_text || '',
-      })).filter(item => item.id != null);
+      for (const url of baseListUrls) {
+        try {
+          const data = await fetchJson(url, { headers: BASE_HEADERS });
+          const arr = extractMessageArray(data);
+          if (arr.length || (data && typeof data === 'object')) {
+            // Sukses shape apapun — return walau kosong (hindari hammering)
+            return arr.map(normalizeNeverlaMessage).filter(Boolean);
+          }
+        } catch (_) { /* coba endpoint berikutnya */ }
+      }
+      return [];
     },
 
-    async fetchMessageContent(id) {
-      const urls = [
-        `${NEVERLA_API}/mailbox/message?address=${encodeURIComponent(address)}&id=${encodeURIComponent(id)}`,
-        `${NEVERLA_API}/mailbox/messages/${encodeURIComponent(id)}?address=${encodeURIComponent(address)}`,
-        `${NEVERLA_API}/message?id=${encodeURIComponent(id)}&address=${encodeURIComponent(address)}`,
-      ];
+    /* Ambil body pesan — inline-first → detail endpoints → re-fetch list */
+    async fetchMessageContent(id, downloadUrl, message) {
+      // 1. Inline dari raw message (kalau list endpoint sudah kirim body)
+      if (message && message._raw) {
+        try {
+          const body = collectBodyFromObject(message._raw);
+          if (!isEffectivelyEmpty(body)) return body;
+        } catch (_) { /* lanjut */ }
+      }
 
-      for (const url of urls) {
+      // 2. Coba semua endpoint detail
+      for (const factory of baseDetailUrlFactories) {
+        const url = factory(id);
         try {
           const data = await fetchJson(url, { headers: BASE_HEADERS });
           const body = collectBodyFromObject(data);
@@ -504,80 +508,25 @@ async function createNeverlaMail() {
         } catch (_) { /* coba url berikutnya */ }
       }
 
-      try {
-        const data = await fetchJson(
-          `${NEVERLA_API}/mailbox?address=${encodeURIComponent(address)}`,
-          { headers: BASE_HEADERS }
-        );
-        const messages = (data && Array.isArray(data.messages)) ? data.messages : [];
-        const msg = messages.find(m => (m.id != null ? m.id : m.message_id) === id);
-        if (msg) {
-          const body = collectBodyFromObject(msg);
-          if (!isEffectivelyEmpty(body)) return body;
-        }
-      } catch (_) { /* noop */ }
-
-      return '';
-    },
-  };
-}
-
-/* ── 9.3 MyDisposable / brightlanepapers.info (v24: username natural) ────── */
-const MYDISPOSABLE_API = 'https://mydisposable.email/api/v1';
-
-async function createDisposableEmail() {
-  const domains = await fetchJson(`${MYDISPOSABLE_API}/domains`, { headers: BASE_HEADERS });
-  const domainList = (Array.isArray(domains) ? domains : (domains && domains.domains)) || [];
-  const domain = domainList[0] || 'brightlanepapers.info';
-  const address = `${randomUsername(10)}@${domain}`; // ← tidak lagi "neo..."
-
-  return {
-    provider: 'mydisposable',
-    address,
-    pollIntervalMs: CONFIG.pollIntervalMs,
-
-    async listMessages() {
-      const data = await fetchJson(
-        `${MYDISPOSABLE_API}/inbox?address=${encodeURIComponent(address)}`,
-        { headers: BASE_HEADERS }
-      );
-      const messages = (data && Array.isArray(data.messages)) ? data.messages
-                     : (data && Array.isArray(data.data)) ? data.data : [];
-      return messages.map(msg => ({
-        id: msg.id != null ? msg.id : msg.message_id,
-        from: msg.from || msg.sender || msg.from_email || '',
-        subject: msg.subject || '',
-        snippet: msg.otpCode || msg.preview || msg.snippet || '',
-      })).filter(item => item.id != null);
-    },
-
-    async fetchMessageContent(id) {
-      const urls = [
-        `${MYDISPOSABLE_API}/inbox/message?address=${encodeURIComponent(address)}&id=${encodeURIComponent(id)}`,
-        `${MYDISPOSABLE_API}/inbox/${encodeURIComponent(id)}?address=${encodeURIComponent(address)}`,
-        `${MYDISPOSABLE_API}/message/${encodeURIComponent(id)}?address=${encodeURIComponent(address)}`,
-      ];
-
-      for (const url of urls) {
+      // 3. Fallback: re-fetch list + cari berdasarkan id
+      for (const url of baseListUrls) {
         try {
           const data = await fetchJson(url, { headers: BASE_HEADERS });
-          const body = collectBodyFromObject(data);
-          if (!isEffectivelyEmpty(body)) return body;
-        } catch (_) { /* coba url berikutnya */ }
+          const arr = extractMessageArray(data);
+          const target = arr.find(m => {
+            if (!m || typeof m !== 'object') return false;
+            const mid = m.id != null ? m.id
+                      : m.message_id != null ? m.message_id
+                      : m._id != null ? m._id
+                      : m.uid;
+            return mid === id;
+          });
+          if (target) {
+            const body = collectBodyFromObject(target);
+            if (!isEffectivelyEmpty(body)) return body;
+          }
+        } catch (_) { /* next */ }
       }
-
-      try {
-        const data = await fetchJson(
-          `${MYDISPOSABLE_API}/inbox?address=${encodeURIComponent(address)}`,
-          { headers: BASE_HEADERS }
-        );
-        const messages = (data && Array.isArray(data.messages)) ? data.messages : [];
-        const msg = messages.find(m => (m.id != null ? m.id : m.message_id) === id);
-        if (msg) {
-          const body = collectBodyFromObject(msg);
-          if (!isEffectivelyEmpty(body)) return body;
-        }
-      } catch (_) { /* noop */ }
 
       return '';
     },
@@ -585,7 +534,7 @@ async function createDisposableEmail() {
 }
 
 /* ═══════════════════════════════════════════════════════════════════════════
-   BAGIAN 10 — POLLING INBOX
+   BAGIAN 10 — POLLING INBOX (single provider)
    ═══════════════════════════════════════════════════════════════════════════ */
 async function pollProvider(account, deadline, state, log) {
   const { seen, bodyAttempts } = state;
@@ -724,7 +673,7 @@ async function pollProvider(account, deadline, state, log) {
 }
 
 /* ═══════════════════════════════════════════════════════════════════════════
-   BAGIAN 11 — HANDLER UTAMA POST /api/auto (v24)
+   BAGIAN 11 — HANDLER UTAMA POST /api/auto (v25 — single provider)
    ═══════════════════════════════════════════════════════════════════════════ */
 router.post('/', async (req, res) => {
   const log = [];
@@ -745,96 +694,79 @@ router.post('/', async (req, res) => {
   try {
     pushLog(
       'init',
-      `Auto mode v24 (natural username) dimulai (budget ${toSeconds(CONFIG.totalBudgetMs)}s, poll max ${toSeconds(CONFIG.maxPollPerProviderMs)}s/provider)`
+      `Auto mode v25 (single provider Neverla) dimulai (budget ${toSeconds(CONFIG.totalBudgetMs)}s)`
     );
-
-    const providers = [
-      { name: 'receivemail',  create: () => createReceivemail() },
-      { name: 'neverla',      create: () => createNeverlaMail() },
-      { name: 'mydisposable', create: () => createDisposableEmail() },
-    ];
 
     const state = { seen: new Set(), bodyAttempts: new Map() };
     let found = null;
 
-    for (let i = 0; i < providers.length; i++) {
-      const provider = providers[i];
-      const remainingProviders = providers.length - i;
-
-      const budgetLeft = deadline - Date.now() - CONFIG.reserveAuthMs;
-      if (budgetLeft < 5000) {
-        pushLog('warn', `Budget tidak cukup untuk ${provider.name} (sisa ${toSeconds(budgetLeft)}s)`);
-        break;
-      }
-
-      pushLog('init', `[${i + 1}/${providers.length}] Mencoba ${provider.name} (sisa ${toSeconds(budgetLeft)}s)`);
-
-      let account = null;
-      try {
-        account = await provider.create();
-        pushLog('email', `Email siap (${provider.name}): ${account.address}`);
-      } catch (error) {
-        pushLog('warn', `${provider.name} gagal buat email: ${error.message}`);
-        continue;
-      }
-
-      let linkSent = false;
-      for (let attempt = 1; attempt <= CONFIG.sendLinkAttempts; attempt++) {
-        if (deadline - Date.now() - CONFIG.reserveAuthMs < 3000) {
-          pushLog('warn', 'Budget habis sebelum mengirim magic link');
-          break;
-        }
-        try {
-          const result = await auth.link(account.address);
-          if (result && result.ok) {
-            linkSent = true;
-            pushLog('link', `Magic link terkirim${attempt > 1 ? ` (attempt ${attempt})` : ''}`);
-            break;
-          }
-          pushLog(
-            'warn',
-            `${provider.name} link attempt ${attempt} ditolak: ${friendlyFirebaseError((result && result.why) || 'unknown')}`
-          );
-        } catch (error) {
-          pushLog('warn', `${provider.name} link attempt ${attempt} error: ${error.message}`);
-        }
-        if (attempt < CONFIG.sendLinkAttempts) await sleep(800);
-      }
-
-      if (!linkSent) continue;
-
-      const grace = 1500;
-      pushLog('poll', `Menunggu ${grace}ms untuk antrean Firebase...`);
-      await sleep(grace);
-
-      const timeLeft = Math.max(0, deadline - Date.now() - CONFIG.reserveAuthMs);
-      const weighted = Math.floor(timeLeft / remainingProviders);
-      const pollBudget = Math.min(
-        CONFIG.maxPollPerProviderMs,
-        Math.max(account.minPollBudgetMs || CONFIG.minPollBudgetMs, weighted)
-      );
-      const pollDeadline = Math.min(deadline - CONFIG.reserveAuthMs, Date.now() + pollBudget);
-
-      pushLog('poll', `Menunggu email (${toSeconds(pollBudget)}s, ${provider.name})...`);
-
-      try {
-        found = await pollProvider(account, pollDeadline, state, log);
-      } catch (error) {
-        pushLog('warn', `Poll ${provider.name} error: ${error.message}`);
-        found = null;
-      }
-
-      if (found) break;
-      pushLog('warn', `${provider.name}: email verifikasi tidak masuk dalam ${toSeconds(pollBudget)}s`);
-    }
-
-    if (!found) {
-      const elapsed = toSeconds(Date.now() - startedAt);
-      const msg = `Email verifikasi tidak diterima dari semua provider dalam ${elapsed}s. Coba lagi, naikkan AUTO_TOTAL_BUDGET_MS, atau gunakan Manual Mode.`;
+    /* ── STEP 1: Buat email Neverla ─────────────────────────────────────── */
+    let account = null;
+    try {
+      account = await createNeverlaMail();
+      pushLog('email', `Email siap (neverla): ${account.address}`);
+    } catch (error) {
+      const msg = `Neverla gagal buat email: ${error.message}`;
       pushLog('error', msg);
       return res.json({ success: false, message: msg, log, durationMs: Date.now() - startedAt });
     }
 
+    /* ── STEP 2: Kirim magic link Firebase ──────────────────────────────── */
+    let linkSent = false;
+    for (let attempt = 1; attempt <= CONFIG.sendLinkAttempts; attempt++) {
+      if (deadline - Date.now() - CONFIG.reserveAuthMs < 3000) {
+        pushLog('warn', 'Budget habis sebelum mengirim magic link');
+        break;
+      }
+      try {
+        const result = await auth.link(account.address);
+        if (result && result.ok) {
+          linkSent = true;
+          pushLog('link', `Magic link terkirim${attempt > 1 ? ` (attempt ${attempt})` : ''}`);
+          break;
+        }
+        pushLog(
+          'warn',
+          `Neverla link attempt ${attempt} ditolak: ${friendlyFirebaseError((result && result.why) || 'unknown')}`
+        );
+      } catch (error) {
+        pushLog('warn', `Neverla link attempt ${attempt} error: ${error.message}`);
+      }
+      if (attempt < CONFIG.sendLinkAttempts) await sleep(800);
+    }
+
+    if (!linkSent) {
+      const msg = 'Gagal mengirim magic link Firebase via Neverla setelah beberapa percobaan.';
+      pushLog('error', msg);
+      return res.json({ success: false, message: msg, log, durationMs: Date.now() - startedAt });
+    }
+
+    /* ── STEP 3: Polling inbox Neverla ──────────────────────────────────── */
+    const grace = 1500;
+    pushLog('poll', `Menunggu ${grace}ms untuk antrean Firebase...`);
+    await sleep(grace);
+
+    const timeLeft = Math.max(0, deadline - Date.now() - CONFIG.reserveAuthMs);
+    const pollBudget = Math.min(timeLeft, CONFIG.maxPollPerProviderMs);
+    const pollDeadline = Math.min(deadline - CONFIG.reserveAuthMs, Date.now() + pollBudget);
+
+    pushLog('poll', `Menunggu email (${toSeconds(pollBudget)}s, neverla)...`);
+
+    try {
+      found = await pollProvider(account, pollDeadline, state, log);
+    } catch (error) {
+      pushLog('warn', `Poll neverla error: ${error.message}`);
+      found = null;
+    }
+
+    if (!found) {
+      const elapsed = toSeconds(Date.now() - startedAt);
+      const msg = `Email verifikasi tidak diterima dari Neverla dalam ${elapsed}s. Coba lagi, naikkan AUTO_TOTAL_BUDGET_MS, atau gunakan Manual Mode.`;
+      pushLog('error', msg);
+      return res.json({ success: false, message: msg, log, durationMs: Date.now() - startedAt });
+    }
+
+    /* ── STEP 4: Verifikasi oobCode Firebase ────────────────────────────── */
     const finalEmail = found.account.address;
     const finalProvider = found.account.provider;
 
@@ -857,6 +789,7 @@ router.post('/', async (req, res) => {
     pushLog('verify', 'Verifikasi berhasil');
     pushLog('premium', 'Mengaktifkan premium...');
 
+    /* ── STEP 5: Aktivasi premium ───────────────────────────────────────── */
     let premium;
     try {
       premium = await auth.pro(verification.id);
@@ -878,8 +811,9 @@ router.post('/', async (req, res) => {
     if (premium.ok) pushLog('done', `Premium aktif! order: ${premium.order}`);
     else pushLog('warn', `Login berhasil, aktivasi premium gagal: ${premium.why}`);
 
-    const inboxUrl = buildInboxUrl(finalProvider, finalEmail, found.account);
+    const inboxUrl = buildInboxUrl(finalEmail);
 
+    /* ── STEP 6: Response (kontrak 100% sama dengan v24) ────────────────── */
     return res.json({
       success: Boolean(premium.ok),
       message: premium.ok
