@@ -3,15 +3,16 @@
   ║  IRGXYMODS — AUTO PREMIUM ENGINE                                         ║
   ║  File        : app/api/auto/route.js                                     ║
   ║  Endpoint    : POST /api/auto                                            ║
-  ║  Version     : 25.0.0 — SINGLE PROVIDER (Neverla Mail ONLY)              ║
+  ║  Version     : 26.0.0 — HARDCORE OOBCODE EXTRACTOR                       ║
   ╠══════════════════════════════════════════════════════════════════════════╣
-  ║  Perubahan v25 (dari v24):                                               ║
-  ║    • HAPUS TOTAL: receivemail.dev, mydisposable.email                    ║
-  ║    • SATU-SATUNYA provider: Neverla (mail.neverla.web.id)                ║
-  ║    • Hardening Neverla: multi-shape JSON, inline body-first,             ║
-  ║      fallback domain, 4 kandidat endpoint detail, retry domain           ║
-  ║    • maxPollPerProviderMs default 55s (single provider pakai full budget)║
-  ║    • Kontrak response POST /api/auto 100% sama dengan v24                ║
+  ║  Perbaikan v26 (dari v25):                                               ║
+  ║    • extractOobCode: terima array/objek + gabung semua string            ║
+  ║    • collectBodyFromObject: pertahankan href URL sebelum strip HTML      ║
+  ║    • fetchMessageContent: return OBJEK {body, html, snippet, raw}        ║
+  ║    • Regex baru: oobCode%253D / oobCode%25253D / oobCode&#x3D; / =3D      ║
+  ║    • Fallback URL query parser: firebaseapp.com/__/auth/action?...       ║
+  ║    • Preview log 100 → 300 char                                          ║
+  ║    • emptyBodyInlineRetries default 3 → 5                                ║
   ╚══════════════════════════════════════════════════════════════════════════╝
 */
 
@@ -51,13 +52,13 @@ function readInt(envKey, defaultValue, min, max) {
 
 const CONFIG = {
   totalBudgetMs:           readInt('AUTO_TOTAL_BUDGET_MS', 58000, 15000, 290000),
-  maxPollPerProviderMs:    readInt('AUTO_POLL_MAX_MS',     55000, 8000, 60000),   // v25: naik dari 22000
+  maxPollPerProviderMs:    readInt('AUTO_POLL_MAX_MS',     55000, 8000, 60000),
   pollIntervalMs:          readInt('AUTO_POLL_INTERVAL_MS', 2500, 1500, 5000),
   fetchTimeoutMs:          readInt('AUTO_FETCH_TIMEOUT_MS', 10000, 3000, 15000),
   reserveAuthMs:           readInt('AUTO_RESERVE_AUTH_MS', 10000, 5000, 20000),
   sendLinkAttempts:        readInt('AUTO_SEND_LINK_ATTEMPTS', 2, 1, 3),
-  emptyBodyInlineRetries:  readInt('AUTO_EMPTY_BODY_RETRIES', 3, 1, 5),
-  emptyBodyInlineDelayMs:  readInt('AUTO_EMPTY_BODY_RETRY_MS', 4000, 2000, 6000),
+  emptyBodyInlineRetries:  readInt('AUTO_EMPTY_BODY_RETRIES', 5, 1, 6),      // v26: 3 → 5
+  emptyBodyInlineDelayMs:  readInt('AUTO_EMPTY_BODY_RETRY_MS', 2500, 1500, 6000), // v26: 4000 → 2500
   maxBodyAttemptsPerEmail: readInt('AUTO_MAX_BODY_ATTEMPTS', 10, 4, 20),
   minPollBudgetMs:         readInt('AUTO_MIN_POLL_BUDGET_MS', 10000, 5000, 20000),
 };
@@ -80,7 +81,6 @@ function isoNow() { return new Date().toISOString(); }
 function toSeconds(ms) { return Math.round(ms / 1000); }
 function hostOf(url) { try { return new URL(url).hostname; } catch (_) { return String(url); } }
 
-// v25: username natural, tetap tanpa prefix "neo" hardcoded
 function randomUsername(len = 10) {
   const letters = 'abcdefghijklmnopqrstuvwxyz';
   const alnum   = 'abcdefghijklmnopqrstuvwxyz0123456789';
@@ -169,7 +169,7 @@ async function fetchJson(url, options = {}, timeoutMs = CONFIG.fetchTimeoutMs) {
 }
 
 /* ═══════════════════════════════════════════════════════════════════════════
-   BAGIAN 6 — EKSTRAKSI BODY MULTI-FIELD
+   BAGIAN 6 — EKSTRAKSI BODY MULTI-FIELD (v26: href preserved)
    ═══════════════════════════════════════════════════════════════════════════ */
 function stripHtmlTags(html) {
   if (!html) return '';
@@ -180,6 +180,18 @@ function stripHtmlTags(html) {
     .replace(/&nbsp;/gi, ' ')
     .replace(/\s+/g, ' ')
     .trim();
+}
+
+// v26: ekstrak URL dari atribut href sebelum HTML di-strip
+function extractHrefs(html) {
+  if (!html) return [];
+  const out = [];
+  const re = /href\s*=\s*["']([^"']+)["']/gi;
+  let m;
+  while ((m = re.exec(String(html))) !== null) {
+    if (m[1] && /^https?:\/\//i.test(m[1].trim())) out.push(m[1].trim());
+  }
+  return out;
 }
 
 const BODY_TEXT_KEYS = [
@@ -204,12 +216,15 @@ function collectBodyFromObject(obj, depth = 0) {
     const val = obj[key];
     if (typeof val === 'string' && val.trim()) {
       parts.push(val);
+      // v26: pertahankan href sebelum strip
+      const hrefs = extractHrefs(val);
+      if (hrefs.length) parts.push(hrefs.join('\n'));
       const stripped = stripHtmlTags(val);
       if (stripped) parts.push(stripped);
     }
   }
 
-  for (const wrapper of ['data', 'message', 'email', 'mail', 'item', 'result', 'payload']) {
+  for (const wrapper of ['data', 'message', 'email', 'mail', 'item', 'result', 'payload', 'parts', 'attachments']) {
     if (obj[wrapper] && typeof obj[wrapper] === 'object') {
       const nested = collectBodyFromObject(obj[wrapper], depth + 1);
       if (nested) parts.push(nested);
@@ -231,10 +246,10 @@ function isEffectivelyEmpty(body) {
 }
 
 /* ═══════════════════════════════════════════════════════════════════════════
-   BAGIAN 7 — ANALISIS & SKOR EMAIL (hard-skip welcome/system)
+   BAGIAN 7 — ANALISIS & SKOR EMAIL
    ═══════════════════════════════════════════════════════════════════════════ */
 const SYSTEM_SENDER_HINTS = [
-  'neverla', 'mail.neverla',           // pengirim sistem Neverla sendiri
+  'neverla', 'mail.neverla',
   'noreply@neverla', 'no-reply@neverla',
   'mailer-daemon', 'postmaster',
 ];
@@ -263,7 +278,6 @@ function analyzeEmail(message) {
   const snippet = String(message.snippet || '');
   const combined = `${subject} ${snippet}`.toLowerCase();
 
-  // Skip pengirim sistem NEVERLA (welcome email dari provider)
   if (SYSTEM_SENDER_HINTS.some(hint => from.includes(hint))) {
     return { score: -100, reason: `pengirim sistem Neverla (${from.slice(0, 40)})` };
   }
@@ -283,7 +297,7 @@ function analyzeEmail(message) {
 }
 
 /* ═══════════════════════════════════════════════════════════════════════════
-   BAGIAN 8 — DEKODER & EKSTRAKSI oobCode MULTI-PASS
+   BAGIAN 8 — DEKODER & EKSTRAKSI oobCode MULTI-PASS (v26)
    ═══════════════════════════════════════════════════════════════════════════ */
 function decodeQuotedPrintable(input) {
   return String(input)
@@ -303,7 +317,7 @@ function decodeHtmlEntities(input) {
     .replace(/&lt;/gi, '<')
     .replace(/&gt;/gi, '>');
 }
-function decodeUrlRepeated(input, rounds = 5) {
+function decodeUrlRepeated(input, rounds = 6) {
   let current = String(input);
   for (let i = 0; i < rounds; i++) {
     try {
@@ -332,9 +346,49 @@ function sanitizeOobCode(raw) {
   return cleaned.length >= 10 ? cleaned : null;
 }
 
+/* v26: gabung semua string dari array/objek */
+function flattenToText(input, depth = 0) {
+  if (input == null) return '';
+  if (typeof input === 'string') return input;
+  if (depth > 4) return '';
+  if (Array.isArray(input)) {
+    return input.map(i => flattenToText(i, depth + 1)).filter(Boolean).join('\n');
+  }
+  if (typeof input === 'object') {
+    const out = [];
+    for (const k of Object.keys(input)) {
+      const v = input[k];
+      if (typeof v === 'string' || Array.isArray(v) || (v && typeof v === 'object')) {
+        const s = flattenToText(v, depth + 1);
+        if (s) out.push(s);
+      }
+    }
+    return out.join('\n');
+  }
+  return String(input);
+}
+
+/* v26: fallback parse URL firebase action */
+function extractOobCodeFromUrl(text) {
+  const urls = String(text).match(/https?:\/\/[^\s"'<>]+/gi) || [];
+  for (const url of urls) {
+    if (!/firebaseapp\.com|web\.app|alightcreative/i.test(url)) continue;
+    try {
+      const u = new URL(url);
+      const code = u.searchParams.get('oobCode');
+      if (code) {
+        const clean = sanitizeOobCode(code);
+        if (clean) return clean;
+      }
+    } catch (_) { /* lanjut */ }
+  }
+  return null;
+}
+
 function extractOobCode(input) {
-  if (!input) return null;
-  const base = Array.isArray(input) ? input.join('\n') : String(input);
+  const base = flattenToText(input);
+  if (!base) return null;
+
   const variants = new Set([base]);
 
   const qp = decodeQuotedPrintable(base);
@@ -348,14 +402,16 @@ function extractOobCode(input) {
     .replace(/\\u003d/gi, '=')
     .replace(/\\u0026/gi, '&');
   variants.add(unescaped);
-  variants.add(decodeUrlRepeated(unescaped, 5));
-  variants.add(decodeUrlRepeated(base, 5));
+
+  variants.add(decodeUrlRepeated(unescaped, 6));
+  variants.add(decodeUrlRepeated(base, 6));
+  variants.add(decodeUrlRepeated(qp, 6));
 
   const b64 = decodeBase64MimeBlocks(base);
   if (b64) variants.add(b64);
 
   for (const text of variants) {
-    let match = text.match(/oobCode(?:=|%3D|%253D|%25253D)["']?([A-Za-z0-9_-]{10,})/i);
+    let match = text.match(/oobCode(?:\s*=\s*|%3D|%253D|%25253D|&#x3D;|&#61;|\\u003d)["']?([A-Za-z0-9_-]{10,})/i);
     if (match) { const code = sanitizeOobCode(match[1]); if (code) return code; }
 
     match = text.match(/["']?oobCode["']?\s*[:=]\s*["']([A-Za-z0-9_-]{10,})["']/i);
@@ -374,14 +430,18 @@ function extractOobCode(input) {
     if (match) { const code = sanitizeOobCode(match[1]); if (code) return code; }
   }
 
+  // v26: fallback URL parser
+  for (const text of variants) {
+    const fromUrl = extractOobCodeFromUrl(text);
+    if (fromUrl) return fromUrl;
+  }
+
   return null;
 }
 
 /* ═══════════════════════════════════════════════════════════════════════════
    BAGIAN 9 — PROVIDER TUNGGAL: NEVERLA MAIL
    ═══════════════════════════════════════════════════════════════════════════ */
-
-/* Helper: ambil daftar domain publik Neverla (multi-shape) */
 async function fetchNeverlaDomain() {
   const endpoints = [
     `${NEVERLA_API}/domains`,
@@ -401,7 +461,6 @@ async function fetchNeverlaDomain() {
       else if (resp && Array.isArray(resp.data)) list = resp.data;
       else if (resp && resp.data && Array.isArray(resp.data.domains)) list = resp.data.domains;
 
-      // Normalisasi: string atau objek {domain|name|hostname}
       const cleaned = list
         .map(d => (typeof d === 'string' ? d : (d && (d.domain || d.name || d.hostname || d.host))))
         .map(s => (typeof s === 'string' ? s.trim().toLowerCase() : ''))
@@ -414,7 +473,6 @@ async function fetchNeverlaDomain() {
   return null;
 }
 
-/* Helper: parse list payload Neverla menjadi array message (multi-shape) */
 function extractMessageArray(data) {
   if (!data) return [];
   if (Array.isArray(data)) return data;
@@ -427,7 +485,6 @@ function extractMessageArray(data) {
   return [];
 }
 
-/* Helper: normalisasi 1 message item (preserve raw untuk inline-extract) */
 function normalizeNeverlaMessage(raw) {
   if (!raw || typeof raw !== 'object') return null;
   const id = raw.id != null ? raw.id
@@ -443,13 +500,10 @@ function normalizeNeverlaMessage(raw) {
     from:    raw.from || raw.sender || raw.from_address || raw.from_email || raw.fromAddress || '',
     subject: raw.subject || raw.title || '',
     snippet: raw.snippet || raw.preview || raw.body_text || raw.text || raw.body || '',
-    _raw:    raw,     // v25: simpan objek asli untuk inline body-extract
+    _raw:    raw,
   };
 }
 
-/* ═══════════════════════════════════════════════════════════════════════════
-   BAGIAN 9A — createNeverlaMail (v25 hardened)
-   ═══════════════════════════════════════════════════════════════════════════ */
 async function createNeverlaMail() {
   const domain = await fetchNeverlaDomain() || NEVERLA_FALLBACK_DOMAIN;
   const address = `${randomUsername(10)}@${domain}`;
@@ -473,14 +527,12 @@ async function createNeverlaMail() {
     address,
     pollIntervalMs: CONFIG.pollIntervalMs,
 
-    /* Ambil daftar pesan — multi endpoint + multi shape + normalisasi */
     async listMessages() {
       for (const url of baseListUrls) {
         try {
           const data = await fetchJson(url, { headers: BASE_HEADERS });
           const arr = extractMessageArray(data);
           if (arr.length || (data && typeof data === 'object')) {
-            // Sukses shape apapun — return walau kosong (hindari hammering)
             return arr.map(normalizeNeverlaMessage).filter(Boolean);
           }
         } catch (_) { /* coba endpoint berikutnya */ }
@@ -488,27 +540,31 @@ async function createNeverlaMail() {
       return [];
     },
 
-    /* Ambil body pesan — inline-first → detail endpoints → re-fetch list */
+    /* v26: return OBJEK penuh, bukan cuma string */
     async fetchMessageContent(id, downloadUrl, message) {
-      // 1. Inline dari raw message (kalau list endpoint sudah kirim body)
+      // 1. Inline dari raw message
       if (message && message._raw) {
         try {
           const body = collectBodyFromObject(message._raw);
-          if (!isEffectivelyEmpty(body)) return body;
+          if (!isEffectivelyEmpty(body)) {
+            return { body, raw: message._raw };
+          }
         } catch (_) { /* lanjut */ }
       }
 
-      // 2. Coba semua endpoint detail
+      // 2. Endpoint detail
       for (const factory of baseDetailUrlFactories) {
         const url = factory(id);
         try {
           const data = await fetchJson(url, { headers: BASE_HEADERS });
           const body = collectBodyFromObject(data);
-          if (!isEffectivelyEmpty(body)) return body;
+          if (!isEffectivelyEmpty(body)) {
+            return { body, raw: data };
+          }
         } catch (_) { /* coba url berikutnya */ }
       }
 
-      // 3. Fallback: re-fetch list + cari berdasarkan id
+      // 3. Fallback re-fetch list
       for (const url of baseListUrls) {
         try {
           const data = await fetchJson(url, { headers: BASE_HEADERS });
@@ -523,18 +579,20 @@ async function createNeverlaMail() {
           });
           if (target) {
             const body = collectBodyFromObject(target);
-            if (!isEffectivelyEmpty(body)) return body;
+            if (!isEffectivelyEmpty(body)) {
+              return { body, raw: target };
+            }
           }
         } catch (_) { /* next */ }
       }
 
-      return '';
+      return { body: '', raw: null };
     },
   };
 }
 
 /* ═══════════════════════════════════════════════════════════════════════════
-   BAGIAN 10 — POLLING INBOX (single provider)
+   BAGIAN 10 — POLLING INBOX
    ═══════════════════════════════════════════════════════════════════════════ */
 async function pollProvider(account, deadline, state, log) {
   const { seen, bodyAttempts } = state;
@@ -582,14 +640,16 @@ async function pollProvider(account, deadline, state, log) {
         at: isoNow(),
       });
 
-      let body = '';
+      let result = { body: '', raw: null };
       try {
-        body = await account.fetchMessageContent(message.id, message.downloadUrl, message);
+        result = await account.fetchMessageContent(message.id, message.downloadUrl, message);
       } catch (error) {
         log.push({ step: 'warn', message: `Fetch msg ${message.id}: ${error.message}`, at: isoNow() });
         bodyAttempts.set(key, (bodyAttempts.get(key) || 0) + 1);
         continue;
       }
+
+      let body = result.body;
 
       if (isEffectivelyEmpty(body)) {
         for (let retry = 1; retry <= CONFIG.emptyBodyInlineRetries; retry++) {
@@ -602,7 +662,8 @@ async function pollProvider(account, deadline, state, log) {
           });
           await sleep(CONFIG.emptyBodyInlineDelayMs);
           try {
-            body = await account.fetchMessageContent(message.id, message.downloadUrl, message);
+            result = await account.fetchMessageContent(message.id, message.downloadUrl, message);
+            body = result.body;
           } catch (_) { /* abaikan */ }
           if (!isEffectivelyEmpty(body)) break;
         }
@@ -611,7 +672,7 @@ async function pollProvider(account, deadline, state, log) {
       if (isEffectivelyEmpty(body)) {
         const totalAttempts = (bodyAttempts.get(key) || 0) + 1;
         bodyAttempts.set(key, totalAttempts);
-        const preview = String(body || '').replace(/\s+/g, ' ').slice(0, 100);
+        const preview = String(body || '').replace(/\s+/g, ' ').slice(0, 300);
 
         if (totalAttempts < CONFIG.maxBodyAttemptsPerEmail) {
           log.push({
@@ -631,7 +692,9 @@ async function pollProvider(account, deadline, state, log) {
         continue;
       }
 
-      const oobCode = extractOobCode(body);
+      /* v26: extractOobCode menerima body + raw */
+      const oobCode = extractOobCode(body) || extractOobCode(result.raw);
+
       if (oobCode) {
         seen.add(key);
         log.push({
@@ -644,7 +707,7 @@ async function pollProvider(account, deadline, state, log) {
 
       const totalAttempts = (bodyAttempts.get(key) || 0) + 1;
       bodyAttempts.set(key, totalAttempts);
-      const preview = String(body || '').replace(/\s+/g, ' ').slice(0, 100);
+      const preview = String(body || '').replace(/\s+/g, ' ').slice(0, 300);
 
       if (totalAttempts < CONFIG.maxBodyAttemptsPerEmail) {
         log.push({
@@ -673,7 +736,7 @@ async function pollProvider(account, deadline, state, log) {
 }
 
 /* ═══════════════════════════════════════════════════════════════════════════
-   BAGIAN 11 — HANDLER UTAMA POST /api/auto (v25 — single provider)
+   BAGIAN 11 — HANDLER UTAMA POST /api/auto (v26)
    ═══════════════════════════════════════════════════════════════════════════ */
 router.post('/', async (req, res) => {
   const log = [];
@@ -694,7 +757,7 @@ router.post('/', async (req, res) => {
   try {
     pushLog(
       'init',
-      `Auto mode v25 (single provider Neverla) dimulai (budget ${toSeconds(CONFIG.totalBudgetMs)}s)`
+      `Auto mode v26 (hardcore oobCode extractor) dimulai (budget ${toSeconds(CONFIG.totalBudgetMs)}s)`
     );
 
     const state = { seen: new Set(), bodyAttempts: new Map() };
@@ -813,7 +876,7 @@ router.post('/', async (req, res) => {
 
     const inboxUrl = buildInboxUrl(finalEmail);
 
-    /* ── STEP 6: Response (kontrak 100% sama dengan v24) ────────────────── */
+    /* ── STEP 6: Response (kontrak 100% sama) ───────────────────────────── */
     return res.json({
       success: Boolean(premium.ok),
       message: premium.ok
