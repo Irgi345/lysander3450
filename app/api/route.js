@@ -1,18 +1,22 @@
 /* ================================================================
    IRGXYMODS — MAIN API ROUTER
-   Path : app/api/route.js
-   Mount: server.js -> app.use('/api', require('./app/api/route'))
+   Path  : app/api/route.js
+   Mount : server.js → app.use('/api', require('./app/api/route'))
 
-   Sub-router:
-     [Alight Motion — kontrak STRICT, tidak diubah]
-       /status        /send-link    /verify-link
-       /stats         /email        /auto
+   ALIGHT MOTION (kontrak STRICT — tidak diubah):
+     GET  /api/status        → { status, timestamp }
+     GET  /api/stats         → { success, total, today, timestamp }
+     POST /api/send-link     → { success, email, message }
+     POST /api/verify-link   → { success, message, data{...} }
+     POST /api/auto          → { success, message, data{...}, log[...], durationMs }
+     GET  /api/email/generate→ { success, email, username, domain, source }
 
-     [Spotify Clone — opsional, audio full song via YouTube]
-       /youtube/health
-       /youtube/search
-       /youtube/stream
-       /youtube/audio
+   SPOTIFY (audio full song via yt-dlp):
+     GET  /api/youtube/health             → { success, version, ytdlp, backendBase, cached }
+     GET  /api/youtube/search?q=&limit=   → { success, query, count, items[...] }
+     GET  /api/youtube/stream?q=          → { success, videoId, title, artist, audioUrl, ... }
+     GET  /api/youtube/audio?id=VIDEO_ID  → stream audio (Range 206)
+     GET  /api/youtube/lyrics?q=          → { success, query, lyrics:{...} }
    ================================================================ */
 'use strict';
 
@@ -20,7 +24,7 @@ const express = require('express');
 const router = express.Router();
 
 /* ────────────────────────────────────────────────
-   Alight Motion sub-router (WAJIB, sesuai kontrak final)
+   ALIGHT MOTION — mount WAJIB, sesuai urutan & prefix final
    ──────────────────────────────────────────────── */
 const statusRoute     = require('./status/route');
 const sendLinkRoute   = require('./send-link/route');
@@ -38,11 +42,9 @@ router.use('/auto',        autoRoute);
 
 /* ────────────────────────────────────────────────
    Safe optional mount
-   - Jika file ada & mengekspor Router -> di-mount normal
-   - Jika file tidak ada (MODULE_NOT_FOUND utk path itu
-     sendiri) -> pasang fallback 503 JSON, server tetap hidup
-   - Error lain (syntax/runtime saat require) tetap
-     dilempar ke atas supaya kelihatan di log
+   - Ada & export Router → mount normal
+   - MODULE_NOT_FOUND utk path itu sendiri → pasang fallback 503 JSON
+   - Error lain (syntax/runtime require) → dilempar ke atas
    ──────────────────────────────────────────────── */
 function mountOptional(prefix, modulePath) {
   try {
@@ -83,21 +85,22 @@ function mountOptional(prefix, modulePath) {
 }
 
 /* ────────────────────────────────────────────────
-   Spotify (audio full song via YouTube yt-dlp)
-   Prefix /youtube TIDAK bentrok dengan Alight Motion:
-   semua path Alight Motion di atas sudah pakai
-   /status /send-link /verify-link /stats /email /auto.
+   SPOTIFY — audio full song via YouTube (yt-dlp)
+   Prefix /youtube unik, tidak bentrok dengan Alight Motion.
+   youtube/route.js v3.0 sudah punya catch-all 404 sendiri,
+   jadi request tak dikenal di bawah /api/youtube/* akan dibalas
+   JSON 404 oleh sub-router (bukan oleh router utama).
    ──────────────────────────────────────────────── */
 mountOptional('/youtube', './youtube/route');
 
 /* ────────────────────────────────────────────────
-   GET /api  — info root untuk debugging
+   GET /api — info singkat untuk debug
    ──────────────────────────────────────────────── */
 router.get('/', (req, res) => {
   res.json({
     success: true,
     name: 'IRGXYMODS API',
-    version: '2.2',
+    version: '2.3',
     timestamp: new Date().toISOString(),
     endpoints: {
       alightMotion: [
@@ -112,7 +115,8 @@ router.get('/', (req, res) => {
         'GET  /api/youtube/health',
         'GET  /api/youtube/search?q=&limit=',
         'GET  /api/youtube/stream?q=',
-        'GET  /api/youtube/audio?id=VIDEO_ID'
+        'GET  /api/youtube/audio?id=VIDEO_ID',
+        'GET  /api/youtube/lyrics?q='
       ]
     }
   });
