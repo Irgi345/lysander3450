@@ -1,14 +1,20 @@
 /*
-  server.js — IRGXYMODS
-  Alight Motion Premium Activation · Portal Multi-Page
+  server.js — IRGXYMODS (v2)
+  Alight Motion Premium Activation · Portal Multi-Page · Spotify Clone
   ─────────────────────────────────────────────────────────────
   Struktur repo yang dilayani:
     /                   → index.html (portal)
-    /html/*.html        → halaman per-menu (ali_motion, login, dll.)
-    /css/*.css          → style.css + ali_motion.css
-    /js/*.js            → main.js, downloader.js
-    /api/*              → app/api/route.js
+    /html/*.html        → halaman per-menu (ali_motion, spotify, login, dll.)
+    /css/*.css          → style.css + ali_motion.css + spotify.css
+    /js/*.js            → main.js, downloader.js, spotify.js
+    /api/*              → app/api/route.js (Alight Motion + /youtube Spotify)
     /am.js              → root helper (whitelist)
+  ─────────────────────────────────────────────────────────────
+  Perubahan v2:
+    • CORS allowedHeaders ditambah Range, Accept, Accept-Language, Origin
+      → mendukung audio streaming seek (206 Partial Content)
+    • /healthz melaporkan status sub-router /youtube + file Spotify
+    • Komentar penjelas untuk alur audio streaming
   ─────────────────────────────────────────────────────────────
   • Local     : node server.js   → http://localhost:3300
   • Vercel    : module.exports = app
@@ -105,6 +111,13 @@ app.use((req, res, next) => {
 
 /* ─────────────────────────────────────────────────────────────
    CORS
+   CATATAN:
+   • Header 'Range' WAJIB diizinkan untuk audio streaming (206).
+     <audio src="/api/youtube/audio?id=..."> mengirim Range: bytes=0-
+     meskipun browser biasanya no-cors. Untuk dukungan lintas-origin
+     (frontend Vercel + backend Railway/VPS), Range harus di-allow.
+   • Accept, Accept-Language, Origin, X-Requested-With ditambahkan
+     agar preflight standar audio/video tidak ditolak.
    ───────────────────────────────────────────────────────────── */
 app.use(cors({
   origin(origin, cb) {
@@ -113,8 +126,24 @@ app.use(cors({
     if (CORS_ORIGINS.includes(origin)) return cb(null, true);
     return cb(new Error('Origin not allowed by CORS'));
   },
-  methods: ['GET', 'POST', 'OPTIONS'],
-  allowedHeaders: ['Content-Type', 'Authorization'],
+  methods: ['GET', 'POST', 'OPTIONS', 'HEAD'],
+  allowedHeaders: [
+    'Content-Type',
+    'Authorization',
+    'Range',            // ← Spotify: audio seek (206 Partial Content)
+    'Accept',
+    'Accept-Language',
+    'Origin',
+    'X-Requested-With',
+  ],
+  exposedHeaders: [
+    'Content-Range',    // ← Spotify: supaya browser tahu total durasi audio
+    'Accept-Ranges',
+    'Content-Length',
+    'Content-Type',
+    'ETag',
+    'Last-Modified',
+  ],
   credentials: false,
   maxAge: 86400,
 }));
@@ -127,6 +156,7 @@ app.use(express.urlencoded({ extended: true, limit: '100kb' }));
 
 /* ─────────────────────────────────────────────────────────────
    HEALTH CHECK — diagnosa cepat kondisi repo saat runtime
+   Termasuk status sub-router /youtube + file Spotify (v4).
    ───────────────────────────────────────────────────────────── */
 app.get('/healthz', (req, res) => {
   res.json({
@@ -138,13 +168,21 @@ app.get('/healthz', (req, res) => {
     indexFile: INDEX_FILE,
     indexExists: Boolean(INDEX_FILE),
     dirs: {
-      html:   Boolean(resolveDir('html')),
-      css:    Boolean(resolveDir('css')),
-      js:     Boolean(resolveDir('js')),
-      public: Boolean(resolveDir('public')),
-      api:    Boolean(resolveDir(path.join('app', 'api'))),
-      lib:    Boolean(resolveDir('lib')),
-      data:   Boolean(resolveDir('data')),
+      html:    Boolean(resolveDir('html')),
+      css:     Boolean(resolveDir('css')),
+      js:      Boolean(resolveDir('js')),
+      public:  Boolean(resolveDir('public')),
+      api:     Boolean(resolveDir(path.join('app', 'api'))),
+      lib:     Boolean(resolveDir('lib')),
+      data:    Boolean(resolveDir('data')),
+      // ── Spotify / YouTube ───────────────────────────────
+      youtube: Boolean(resolveDir(path.join('app', 'api', 'youtube'))),
+    },
+    spotify: {
+      html:  Boolean(resolveFile(path.join('html', 'spotify.html'))),
+      css:   Boolean(resolveFile(path.join('css', 'spotify.css'))),
+      js:    Boolean(resolveFile(path.join('js', 'spotify.js'))),
+      route: Boolean(resolveFile(path.join('app', 'api', 'youtube', 'route.js'))),
     },
     uptime: Math.floor(process.uptime()),
     timestamp: new Date().toISOString(),
@@ -153,6 +191,9 @@ app.get('/healthz', (req, res) => {
 
 /* ─────────────────────────────────────────────────────────────
    API ROUTER (safe load — tidak crash kalau file belum di-rename)
+   Berisi:
+     • Alight Motion (status, stats, send-link, verify-link, auto, email)
+     • Spotify        (youtube/health, search, stream, audio, lyrics)
    ───────────────────────────────────────────────────────────── */
 let apiRoutes;
 try {
@@ -175,6 +216,10 @@ app.use('/api', apiRoutes);
 
 /* ─────────────────────────────────────────────────────────────
    STATIC FILES — whitelist folder (app/, lib/, data/ TIDAK exposed)
+   Melayani: css/, js/, html/, public/
+   → spotify.html tersedia di /html/spotify.html
+   → spotify.css  tersedia di /css/spotify.css
+   → spotify.js   tersedia di /js/spotify.js
    ───────────────────────────────────────────────────────────── */
 const staticOptions = {
   etag: true,
@@ -257,6 +302,9 @@ app.get(['/', '/index.html', '/index-public.html'], (req, res, next) => {
 
 /* ─────────────────────────────────────────────────────────────
    404 HANDLER — JSON untuk /api/*, SPA fallback untuk GET lain
+   Catatan: /api/youtube/* yang tak dikenal sudah ditangani
+            catch-all 404 di app/api/youtube/route.js (JSON 404),
+            jadi request tsb tidak sampai ke handler ini.
    ───────────────────────────────────────────────────────────── */
 app.use((req, res) => {
   if (req.path.startsWith('/api/') || req.path === '/api') {
@@ -316,7 +364,7 @@ if (IS_LOCAL) {
   const server = app.listen(PORT, () => {
     console.log('');
     console.log('  ╔═════════════════════════════════════════════════════╗');
-    console.log('  ║   IRGXYMODS · Alight Motion Premium Activation      ║');
+    console.log('  ║   IRGXYMODS · Alight Motion + Spotify Clone         ║');
     console.log('  ╚═════════════════════════════════════════════════════╝');
     console.log('');
     console.log(`  ▸ URL        http://localhost:${PORT}`);
@@ -324,8 +372,20 @@ if (IS_LOCAL) {
     console.log(`  ▸ INDEX      ${INDEX_FILE || '(tidak ditemukan)'}`);
     console.log(`  ▸ ENV        ${NODE_ENV}`);
     console.log(`  ▸ CORS       ${CORS_ORIGINS.join(', ')}`);
+    console.log(`  ▸ Spotify    ${resolveFile(path.join('html', 'spotify.html')) ? 'OK' : 'MISSING'}  /html/spotify.html`);
+    console.log(`  ▸ API /youtube ${resolveFile(path.join('app', 'api', 'youtube', 'route.js')) ? 'OK' : 'MISSING'}`);
+    console.log('');
+    console.log(`  ▸ Health     http://localhost:${PORT}/healthz`);
+    console.log(`  ▸ YouTube    http://localhost:${PORT}/api/youtube/health`);
     console.log('');
   });
+
+  // Streaming audio bisa berjalan lama — matikan idle timeout
+  // (default Node = 0 di versi modern, tapi kita eksplisitkan)
+  server.timeout = 0;
+  server.requestTimeout = 0;
+  server.headersTimeout = 65000;
+  server.keepAliveTimeout = 65000;
 
   server.on('error', err => {
     if (err.code === 'EADDRINUSE') {
