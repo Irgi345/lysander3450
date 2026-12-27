@@ -1,65 +1,54 @@
 /* ================================================================
-   IRGXYMODS — YOUTUBE AUDIO PROXY ROUTER (v4.0)
+   IRGXYMODS — YOUTUBE AUDIO PROXY ROUTER (v5.1)
    Path  : app/api/youtube/route.js
    Mount : router.use('/youtube', require('./youtube/route'))
-   Match : js/spotify.js v5.0 + html/spotify.html v4 + css/spotify.css v4
-           + server.js v2 + app/api/route.js
+   Match : js/spotify.js v5.1 + html/spotify.html v4.1
+           + css/spotify.css v4.1 + server.js v2 + app/api/route.js v2.3
 
-   ENDPOINTS:
-     GET /api/youtube/health                → diagnosa yt-dlp + cache
-     GET /api/youtube/search?q=&limit=      → daftar hasil (flat, cepat)
-     GET /api/youtube/stream?q=             → resolve top-1 + audioUrl proxy
-     GET /api/youtube/audio?id=VIDEO_ID     → proxy stream Range 206 (seek efisien)
-     GET /api/youtube/lyrics?q=             → proxy LRCLIB ({ success, lyrics })
-
-   KONTRAK RESPONSE (dipakai v5.0):
-     /stream:
-       { success, videoId, title, artist, duration, thumbnail, artwork, audioUrl, source }
-       v5.0 cek: data.success && data.audioUrl
-     /lyrics:
-       { success, query, count, lyrics: { id, trackName, artistName, syncedLyrics, plainLyrics, ... } }
-       v5.0 cek: data.success && data.lyrics.syncedLyrics/plainLyrics
-
-   ERROR RESPONSE (structured):
-     { success: false, code: 'ERR_*', message, hint?, query? }
-     Kode: ERR_NO_QUERY, ERR_YTDLP_MISSING, ERR_YTDLP_TIMEOUT,
-           ERR_NO_RESULTS, ERR_CDN_REJECTED, ERR_RANGE_INVALID,
-           ERR_LYRICS_FAILED, ERR_INTERNAL
-
-   ENV OPSIONAL:
-     YTDLP_PATH                 → path binary yt-dlp (default: 'yt-dlp')
-     BACKEND_BASE_URL           → override domain audioUrl (untuk CDN/proxy)
-     YTDLP_SEARCH_TIMEOUT_MS    → default 25000
-     YTDLP_META_TIMEOUT_MS      → default 20000
-     YTDLP_URL_TIMEOUT_MS       → default 18000
-     YTDLP_UPSTREAM_TIMEOUT_MS  → default 30000
-     YTDLP_URL_TTL_MS           → default 25 menit
-     YTDLP_META_TTL_MS          → default 30 menit
-     YTDLP_STREAM_TTL_MS        → default 20 menit
-     YTDLP_LYRICS_TTL_MS        → default 60 menit
-     YTDLP_LENGTH_TTL_MS        → default 60 menit
-     YTDLP_CONCURRENCY          → default 3 (max parallel yt-dlp)
-     YTDLP_DEBUG                → '1' untuk console debug
+   ────────────────────────────────────────────────────────────────
+   CHANGELOG v5.1 (di atas v5.0 — fokus ">1 menit" 100% andal)
+   ────────────────────────────────────────────────────────────────
+   🔧 FIX #1 — `--no-js-runtimes` sebelum mendaftarkan runtime.
+      Memaksa prioritas: Node (process.execPath) didaftarkan lebih
+      dulu, deno sebagai fallback. Menghindari deno rusak memblokir
+      Node yang dijamin tersedia.
+   🔧 FIX #2 — `--cache-dir /tmp/yt-dlp-cache` eksplisit untuk
+      komponen EJS. Direktori home container sering tidak writable.
+   🔧 FIX #3 — `player_client` default + `web_embedded` sebagai
+      fallback. Chain: android_vr → web_safari → web_embedded → web.
+   🔧 FIX #4 — Retry 1x per client pada error non-403 di
+      resolveAudioUrl (backoff 300ms). Error 403 tetap langsung
+      lanjut ke client berikutnya.
+   🔧 FIX #5 — `/diag` melaporkan `hasN` dan `nSolved` untuk
+      membedakan throttle karena n-challenge vs faktor lain.
+   🔧 FIX #6 — `runYtDlp` tier-1 modern juga menerima `cacheDir`
+      eksplisit; tier-3 (legacy) tidak menyertakan `--js-runtimes`.
+   ────────────────────────────────────────────────────────────────
+   KONTRAK RESPONSE TETAP SAMA dengan v5.0 — tidak ada breaking
+   change untuk frontend v5.1.
    ================================================================ */
 'use strict';
 
 const express = require('express');
 const axios = require('axios');
 const { execFile } = require('child_process');
+const fs = require('fs');
+const path = require('path');
 const router = express.Router();
 
 /* ────────────────────────────────────────────────
-   CONFIG
+   CONFIG DASAR
    ──────────────────────────────────────────────── */
 const YTDLP_BIN = process.env.YTDLP_PATH || 'yt-dlp';
 const BACKEND_BASE_URL = (process.env.BACKEND_BASE_URL || '').replace(/\/+$/, '');
 const DEBUG = process.env.YTDLP_DEBUG === '1';
 
-const SEARCH_TIMEOUT_MS = Number(process.env.YTDLP_SEARCH_TIMEOUT_MS || 25000);
-const META_TIMEOUT_MS   = Number(process.env.YTDLP_META_TIMEOUT_MS   || 20000);
-const URL_TIMEOUT_MS    = Number(process.env.YTDLP_URL_TIMEOUT_MS    || 18000);
+const SEARCH_TIMEOUT_MS = Number(process.env.YTDLP_SEARCH_TIMEOUT_MS || 30000);
+const META_TIMEOUT_MS   = Number(process.env.YTDLP_META_TIMEOUT_MS   || 25000);
+const URL_TIMEOUT_MS    = Number(process.env.YTDLP_URL_TIMEOUT_MS    || 22000);
 const UPSTREAM_TIMEOUT  = Number(process.env.YTDLP_UPSTREAM_TIMEOUT_MS || 30000);
 const HEAD_TIMEOUT_MS   = Number(process.env.YTDLP_HEAD_TIMEOUT_MS   || 8000);
+const LYRICS_TIMEOUT_MS = Number(process.env.YTDLP_LYRICS_TIMEOUT_MS || 10000);
 
 const URL_TTL_MS    = Number(process.env.YTDLP_URL_TTL_MS    || 25 * 60 * 1000);
 const META_TTL_MS   = Number(process.env.YTDLP_META_TTL_MS   || 30 * 60 * 1000);
@@ -74,16 +63,56 @@ const UA = 'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Geck
 const LRCLIB_UA = 'IRGXYMODS/1.0 (https://irgxymods.my.id)';
 
 /* ────────────────────────────────────────────────
+   ★ ANTI-THROTTLE CONFIGURATION (v5.1)
+   ──────────────────────────────────────────────── */
+// Cache dir eksplisit — writable di /tmp untuk semua environment.
+const YTDLP_CACHE_DIR = process.env.YTDLP_CACHE_DIR || '/tmp/yt-dlp-cache';
+try {
+  if (!fs.existsSync(YTDLP_CACHE_DIR)) {
+    fs.mkdirSync(YTDLP_CACHE_DIR, { recursive: true });
+  }
+} catch (e) {
+  // biarkan yt-dlp pakai default jika mkdir gagal
+  if (DEBUG) console.warn('[init] gagal mkdir cache dir:', e.message);
+}
+
+// ★ FIX #1: urutan runtime eksplisit — Node dulu (dijamin ada),
+// lalu deno sebagai fallback jika Node tidak tersedia (mis. build lain).
+const JS_RUNTIMES = (() => {
+  const env = process.env.YTDLP_JS_RUNTIMES;
+  if (env !== undefined) {
+    return env.split(',').map(s => s.trim()).filter(Boolean);
+  }
+  const list = [];
+  if (process.execPath) list.push(`node:${process.execPath}`);
+  list.push('deno');
+  return list;
+})();
+
+const REMOTE_COMPONENTS = process.env.YTDLP_REMOTE_COMPONENTS !== undefined
+  ? process.env.YTDLP_REMOTE_COMPONENTS.trim()
+  : 'ejs:github';
+
+// ★ FIX #3: web_embedded ditambahkan sebagai fallback yang direkomendasikan.
+const PLAYER_CLIENT_CHAIN = (process.env.YTDLP_PLAYER_CLIENTS || 'android_vr,web_safari,web_embedded,web')
+  .split(',').map(s => s.trim()).filter(Boolean);
+
+const AUDIO_FORMAT_SELECTOR = process.env.YTDLP_AUDIO_FORMAT
+  || '140/251/139/250/249/141/bestaudio[ext=m4a]/bestaudio';
+
+const FORCE_IPV4 = process.env.YTDLP_FORCE_IPV4 === '1';
+
+/* ────────────────────────────────────────────────
    CACHE MAPS
    ──────────────────────────────────────────────── */
-const urlCache    = new Map();  // videoId -> { url, expiresAt }
+const urlCache    = new Map();  // videoId -> { url, client, clientIndex, expiresAt, formatId, hasN }
 const metaCache   = new Map();  // videoId -> { meta, expiresAt }
 const streamCache = new Map();  // hashQuery -> { videoId, expiresAt }
 const lyricsCache = new Map();  // hashQuery -> { data, expiresAt }
 const lengthCache = new Map();  // videoId -> { length, expiresAt }
 
 /* ────────────────────────────────────────────────
-   LOW-LEVEL: yt-dlp executor + simple semaphore
+   LOW-LEVEL: semaphore + yt-dlp executor
    ──────────────────────────────────────────────── */
 let _activeYtDlp = 0;
 const _pendingQueue = [];
@@ -107,41 +136,133 @@ function releaseSlot() {
   }
 }
 
-async function runYtDlp(args, timeoutMs = 25000) {
+/* ────────────────────────────────────────────────
+   ★ MODERN ARGS BUILDER (anti-throttle, v5.1)
+   ──────────────────────────────────────────────── */
+function buildModernArgs({ client = null, includeRemote = true, includeCacheDir = true } = {}) {
+  const args = [];
+
+  // ★ FIX #1: --no-js-runtimes dulu, lalu daftarkan runtime sesuai urutan.
+  // Ini memastikan Node (process.execPath) diprioritaskan di atas deno.
+  args.push('--no-js-runtimes');
+  for (const rt of JS_RUNTIMES) {
+    args.push('--js-runtimes', rt);
+  }
+
+  if (includeRemote && REMOTE_COMPONENTS) {
+    args.push('--remote-components', REMOTE_COMPONENTS);
+  }
+
+  // ★ FIX #2: cache dir eksplisit untuk komponen EJS.
+  if (includeCacheDir && YTDLP_CACHE_DIR) {
+    args.push('--cache-dir', YTDLP_CACHE_DIR);
+  }
+
+  const clientStr = client || PLAYER_CLIENT_CHAIN.join(',');
+  if (clientStr) {
+    args.push('--extractor-args', `youtube:player_client=${clientStr}`);
+  }
+
+  if (FORCE_IPV4) args.push('--force-ipv4');
+
+  return args;
+}
+
+/* ────────────────────────────────────────────────
+   LOW-LEVEL: execFile yt-dlp (tanpa semaphore)
+   ──────────────────────────────────────────────── */
+function execYtDlp(args, timeoutMs) {
+  return new Promise((resolve, reject) => {
+    execFile(
+      YTDLP_BIN,
+      args,
+      {
+        timeout: timeoutMs,
+        maxBuffer: 25 * 1024 * 1024,
+        env: { ...process.env, PYTHONIOENCODING: 'utf-8' }
+      },
+      (err, stdout, stderr) => {
+        if (err) {
+          const msg = String(stderr || err.message || 'yt-dlp failed').trim();
+          const e = new Error(msg);
+          e.code = err.code;
+          e.killed = err.killed;
+          e.stderr = String(stderr || '');
+          if (DEBUG) console.warn('[yt-dlp] fail:', msg.slice(0, 300));
+          return reject(e);
+        }
+        if (DEBUG) {
+          const hint = args.find(a => /^https?:\/\//.test(a) || a.startsWith('ytsearch')) || args[0];
+          console.log('[yt-dlp] ok:', hint, stdout.length, 'bytes');
+        }
+        resolve(String(stdout));
+      }
+    );
+  });
+}
+
+function isUnknownOptionError(msg) {
+  return /no such option|unrecognized arguments|unknown option|error:\s*no such/i.test(String(msg || ''));
+}
+
+function isRemoteComponentError(msg) {
+  return /remote.?component|ejs|challenge\s*solver|js\s*runtime/i.test(String(msg || ''));
+}
+
+/* ────────────────────────────────────────────────
+   ★ runYtDlp — 3-tier fallback ladder (v5.1)
+      Tier 1: modern + remote + cache dir (terbaik)
+      Tier 2: modern tanpa remote (jika remote gagal)
+      Tier 3: legacy args (yt-dlp lama tanpa flag modern)
+   ──────────────────────────────────────────────── */
+async function runYtDlp(baseArgs, timeoutMs, opts = {}) {
+  const attempts = [];
+
+  if (opts.modern !== false) {
+    attempts.push([...buildModernArgs({
+      client: opts.client,
+      includeRemote: true,
+      includeCacheDir: true
+    }), ...baseArgs]);
+
+    if (REMOTE_COMPONENTS) {
+      attempts.push([...buildModernArgs({
+        client: opts.client,
+        includeRemote: false,
+        includeCacheDir: true
+      }), ...baseArgs]);
+    }
+  }
+  // Tier 3: legacy — tanpa --no-js-runtimes, tanpa --remote-components.
+  attempts.push(baseArgs);
+
   await acquireSlot();
   try {
-    return await new Promise((resolve, reject) => {
-      execFile(
-        YTDLP_BIN,
-        args,
-        { timeout: timeoutMs, maxBuffer: 25 * 1024 * 1024 },
-        (err, stdout, stderr) => {
-          if (err) {
-            const msg = String(stderr || err.message || 'yt-dlp failed').trim();
-            const e = new Error(msg);
-            e.code = err.code;
-            e.killed = err.killed;
-            if (DEBUG) console.warn('[yt-dlp] fail:', msg.slice(0, 200));
-            return reject(e);
-          }
-          if (DEBUG) console.log('[yt-dlp] ok:', args[0], stdout.length, 'bytes');
-          resolve(String(stdout));
-        }
-      );
-    });
+    let lastErr = null;
+    for (let i = 0; i < attempts.length; i++) {
+      try {
+        return await execYtDlp(attempts[i], timeoutMs);
+      } catch (e) {
+        lastErr = e;
+        const argErr = isUnknownOptionError(e.message);
+        const rcErr = isRemoteComponentError(e.message);
+        if (!argErr && !rcErr) throw e; // error nyata → jangan retry
+        if (DEBUG) console.warn(`[yt-dlp] tier ${i + 1} gagal (arg/remote), coba tier ${i + 2}`);
+      }
+    }
+    throw lastErr;
   } finally {
     releaseSlot();
   }
 }
 
 /* ────────────────────────────────────────────────
-   LOW-LEVEL: cache + utils
+   CACHE + UTILS
    ──────────────────────────────────────────────── */
 function cacheGet(map, key) {
   const item = map.get(key);
   if (!item) return null;
   if (Date.now() > item.expiresAt) { map.delete(key); return null; }
-  // LRU touch
   map.delete(key);
   map.set(key, item);
   return item;
@@ -234,10 +355,6 @@ function errorJson(res, status, code, message, extra = {}) {
 
 /* ────────────────────────────────────────────────
    RANGE PARSER
-   Mendukung:
-     - bytes=X-Y   (closed)
-     - bytes=X-    (open-ended)
-     - bytes=-N    (suffix)
    ──────────────────────────────────────────────── */
 function parseBrowserRange(rangeHeader) {
   if (!rangeHeader) return { type: 'none' };
@@ -266,7 +383,54 @@ function parseBrowserRange(rangeHeader) {
 }
 
 /* ────────────────────────────────────────────────
-   METADATA & AUDIO URL RESOLVERS
+   ★ NEGOTIATE UPSTREAM RANGE (v5.1 — sama dengan v5.0)
+   ──────────────────────────────────────────────── */
+function negotiateRange(browserRange, totalLength) {
+  if (!browserRange || browserRange.type === 'none') {
+    return { upstreamRange: null, responseRange: null };
+  }
+
+  if (browserRange.type === 'closed') {
+    let end = browserRange.end;
+    if (totalLength && end >= totalLength) end = totalLength - 1;
+    return {
+      upstreamRange: `bytes=${browserRange.start}-${end}`,
+      responseRange: totalLength ? `bytes ${browserRange.start}-${end}/${totalLength}` : null
+    };
+  }
+
+  if (browserRange.type === 'open') {
+    if (totalLength) {
+      if (browserRange.start >= totalLength) {
+        return { invalid: true, totalLength };
+      }
+      return {
+        upstreamRange: `bytes=${browserRange.start}-${totalLength - 1}`,
+        responseRange: `bytes ${browserRange.start}-${totalLength - 1}/${totalLength}`
+      };
+    }
+    return {
+      upstreamRange: `bytes=${browserRange.start}-`,
+      responseRange: null
+    };
+  }
+
+  if (browserRange.type === 'suffix') {
+    if (!totalLength) {
+      return { upstreamRange: null, responseRange: null };
+    }
+    const start = Math.max(0, totalLength - browserRange.suffix);
+    return {
+      upstreamRange: `bytes=${start}-${totalLength - 1}`,
+      responseRange: `bytes ${start}-${totalLength - 1}/${totalLength}`
+    };
+  }
+
+  return { upstreamRange: null, responseRange: null };
+}
+
+/* ────────────────────────────────────────────────
+   METADATA RESOLVER
    ──────────────────────────────────────────────── */
 async function resolveMeta(videoId) {
   const cached = cacheGet(metaCache, videoId);
@@ -300,37 +464,99 @@ async function resolveMeta(videoId) {
   return meta;
 }
 
-async function resolveAudioUrl(videoId, forceFresh = false) {
+/* ────────────────────────────────────────────────
+   ★ AUDIO URL RESOLVER (v5.1)
+   - Client fallback chain + retry 1x per client (FIX #4)
+   - Mendeteksi apakah URL mengandung parameter n
+   ──────────────────────────────────────────────── */
+async function resolveAudioUrl(videoId, { forceFresh = false, clientIndex = 0 } = {}) {
   if (!forceFresh) {
     const cached = cacheGet(urlCache, videoId);
-    if (cached) return cached.url;
+    if (cached) return cached;
   } else {
     urlCache.delete(videoId);
   }
 
-  const stdout = await runYtDlp(
-    [
-      '-f', 'bestaudio[ext=m4a]/bestaudio[ext=webm]/bestaudio/best',
-      '-g',
-      '--no-warnings',
-      '--no-playlist',
-      `https://www.youtube.com/watch?v=${videoId}`
-    ],
-    URL_TIMEOUT_MS
-  );
+  const clients = PLAYER_CLIENT_CHAIN.length ? PLAYER_CLIENT_CHAIN : ['android_vr'];
+  let lastErr = null;
 
-  const url = stdout.split(/\r?\n/).map(s => s.trim()).filter(Boolean)[0];
-  if (!url) throw new Error('yt-dlp tidak mengembalikan URL audio');
+  for (let i = clientIndex; i < clients.length; i++) {
+    const client = clients[i];
 
-  cacheSet(urlCache, videoId, { url, expiresAt: Date.now() + URL_TTL_MS });
-  return url;
+    // ★ FIX #4: retry 1x untuk error non-403 (jaringan sementara, timeout).
+    for (let retry = 0; retry <= 1; retry++) {
+      try {
+        const stdout = await runYtDlp(
+          [
+            '-f', AUDIO_FORMAT_SELECTOR,
+            '--print', '%(format_id)s',
+            '--print', '%(url)s',
+            '--no-warnings',
+            '--no-playlist',
+            `https://www.youtube.com/watch?v=${videoId}`
+          ],
+          URL_TIMEOUT_MS,
+          { client }
+        );
+
+        const lines = stdout.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+        const url = lines.find(l => /^https?:\/\//.test(l)) || '';
+        if (!url) throw new Error('yt-dlp tidak mengembalikan URL audio');
+
+        const formatId = lines.find(l => l !== url) || '';
+
+        // Deteksi parameter n di URL (indikator throttle signature).
+        let hasN = false;
+        let nLength = 0;
+        try {
+          const u = new URL(url);
+          const nParam = u.searchParams.get('n');
+          if (nParam) {
+            hasN = true;
+            nLength = nParam.length;
+          }
+        } catch {}
+
+        const entry = {
+          url,
+          client,
+          clientIndex: i,
+          formatId,
+          hasN,
+          nLength,
+          // URL dengan n yang sudah terpecahkan biasanya panjang (>20 char).
+          // Ini heuristik, bukan kepastian absolut.
+          nSolved: hasN && nLength > 20,
+          expiresAt: Date.now() + URL_TTL_MS
+        };
+        cacheSet(urlCache, videoId, entry);
+        if (DEBUG) {
+          console.log(`[resolveAudioUrl] ${videoId} → client=${client} itag=${formatId} hasN=${hasN} nLen=${nLength}`);
+        }
+        return entry;
+      } catch (e) {
+        lastErr = e;
+        if (DEBUG) console.warn(`[resolveAudioUrl] client=${client} retry=${retry} gagal:`, e.message.slice(0, 160));
+
+        // 403 → langsung lanjut client berikutnya (tidak retry).
+        const is403 = /403|forbidden/i.test(e.message || '');
+        if (is403) break;
+
+        // Error lain (timeout, jaringan) → retry 1x dengan backoff singkat.
+        if (retry === 0) {
+          await new Promise(r => setTimeout(r, 300));
+        }
+      }
+    }
+  }
+
+  throw lastErr || new Error('Gagal resolve URL audio');
 }
 
 /* ────────────────────────────────────────────────
-   Content-Length resolver (HEAD ke CDN YouTube)
-   Untuk seek Range efisien — konversi bytes=X- ke bytes=X-(N-1)
+   ★ CONTENT-LENGTH PROBE (v5.1 — sama dengan v5.0)
    ──────────────────────────────────────────────── */
-async function getAudioContentLength(audioUrl) {
+async function probeContentLength(audioUrl) {
   try {
     const res = await axios.head(audioUrl, {
       headers: { 'User-Agent': UA, 'Accept': '*/*' },
@@ -339,69 +565,58 @@ async function getAudioContentLength(audioUrl) {
       validateStatus: s => s >= 200 && s < 400
     });
     const cl = parseInt(res.headers['content-length'] || '0', 10);
-    return (isFinite(cl) && cl > 0) ? cl : null;
+    if (isFinite(cl) && cl > 0) return cl;
   } catch (e) {
-    if (DEBUG) console.warn('[HEAD] gagal:', e.message);
-    return null;
+    if (DEBUG) console.warn('[probe HEAD] gagal:', e.message);
   }
+
+  try {
+    const res = await axios.get(audioUrl, {
+      headers: { 'User-Agent': UA, 'Accept': '*/*', 'Range': 'bytes=0-0' },
+      responseType: 'stream',
+      timeout: HEAD_TIMEOUT_MS,
+      maxRedirects: 5,
+      validateStatus: s => s === 206 || s === 200
+    });
+    try { res.data.destroy(); } catch {}
+
+    if (res.status === 206) {
+      const cr = res.headers['content-range'] || '';
+      const m = /\/(\d+)\s*$/.exec(cr);
+      if (m) return parseInt(m[1], 10);
+    }
+    const cl = parseInt(res.headers['content-length'] || '0', 10);
+    if (isFinite(cl) && cl > 0) return cl;
+  } catch (e) {
+    if (DEBUG) console.warn('[probe Range 0-0] gagal:', e.message);
+  }
+
+  return null;
 }
 
 /* ────────────────────────────────────────────────
-   NEGOTIATE UPSTREAM RANGE
-   Mengembalikan { upstreamRange, responseRange } berdasarkan browserRange
-   + totalLength. Kalau tidak bisa → null (kirim full body).
+   URL EXPIRE PARSER
    ──────────────────────────────────────────────── */
-function negotiateRange(browserRange, totalLength) {
-  if (!browserRange || browserRange.type === 'none') {
-    return { upstreamRange: null, responseRange: null };
-  }
-
-  if (browserRange.type === 'closed') {
-    let end = browserRange.end;
-    if (totalLength && end >= totalLength) end = totalLength - 1;
-    return {
-      upstreamRange: `bytes=${browserRange.start}-${end}`,
-      responseRange: totalLength ? `bytes ${browserRange.start}-${end}/${totalLength}` : null
-    };
-  }
-
-  if (browserRange.type === 'open') {
-    if (!totalLength) {
-      // Tidak tahu total — tidak bisa konversi. Fallback full body.
-      return { upstreamRange: null, responseRange: null };
-    }
-    if (browserRange.start >= totalLength) {
-      return { invalid: true, totalLength };
-    }
-    return {
-      upstreamRange: `bytes=${browserRange.start}-${totalLength - 1}`,
-      responseRange: `bytes ${browserRange.start}-${totalLength - 1}/${totalLength}`
-    };
-  }
-
-  if (browserRange.type === 'suffix') {
-    if (!totalLength) {
-      return { upstreamRange: null, responseRange: null };
-    }
-    const start = Math.max(0, totalLength - browserRange.suffix);
-    return {
-      upstreamRange: `bytes=${start}-${totalLength - 1}`,
-      responseRange: `bytes ${start}-${totalLength - 1}/${totalLength}`
-    };
-  }
-
-  return { upstreamRange: null, responseRange: null };
+function parseUrlExpiry(url) {
+  try {
+    const u = new URL(url);
+    const exp = u.searchParams.get('expire');
+    if (!exp) return null;
+    const sec = parseInt(exp, 16);
+    if (!isFinite(sec)) return null;
+    return Math.max(0, sec - Math.floor(Date.now() / 1000));
+  } catch { return null; }
 }
 
 /* ════════════════════════════════════════════════
-   GET /api/youtube/health
+   GET /api/youtube/health (v5.1)
    ════════════════════════════════════════════════ */
 router.get('/health', async (req, res) => {
   try {
-    const version = (await runYtDlp(['--version'], 6000)).trim();
+    const version = (await runYtDlp(['--version'], 8000, { modern: false })).trim();
     return res.json({
       success: true,
-      version: '4.0',
+      version: '5.1',
       ytdlp: version,
       backendBase: buildProxyBase(req),
       concurrency: CONCURRENCY,
@@ -415,7 +630,17 @@ router.get('/health', async (req, res) => {
       env: {
         ytdlpPath: YTDLP_BIN,
         backendBaseUrl: BACKEND_BASE_URL || '(auto)',
-        debug: DEBUG
+        debug: DEBUG,
+        forceIpv4: FORCE_IPV4,
+        cacheDir: YTDLP_CACHE_DIR
+      },
+      throttleFix: {
+        enabled: JS_RUNTIMES.length > 0 && REMOTE_COMPONENTS !== '',
+        jsRuntimes: JS_RUNTIMES,
+        remoteComponents: REMOTE_COMPONENTS || '(disabled)',
+        playerClients: PLAYER_CLIENT_CHAIN,
+        audioFormat: AUDIO_FORMAT_SELECTOR,
+        note: 'Jika throttleFix.enabled=false, audio akan terpotong ~1 menit'
       },
       timestamp: new Date().toISOString()
     });
@@ -424,16 +649,14 @@ router.get('/health', async (req, res) => {
       'yt-dlp tidak tersedia atau gagal dijalankan',
       {
         error: err.message,
-        hint: 'Termux: pkg install python ffmpeg && pip install -U yt-dlp | Ubuntu/Debian: sudo apt install -y python3 ffmpeg && sudo curl -L https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp -o /usr/local/bin/yt-dlp && sudo chmod a+rx /usr/local/bin/yt-dlp'
+        hint: 'Termux: pkg install python ffmpeg && pip install -U "yt-dlp[default]" | Ubuntu/Debian: sudo apt install -y python3 ffmpeg && sudo curl -L https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp -o /usr/local/bin/yt-dlp && sudo chmod a+rx /usr/local/bin/yt-dlp'
       }
     );
   }
 });
 
 /* ════════════════════════════════════════════════
-   GET /api/youtube/search?q=&limit=
-   v5.0 tidak pakai endpoint ini (v5.0 pakai iTunes untuk metadata),
-   tapi disediakan untuk debug & fleksibilitas
+   GET /api/youtube/search (v5.1 — sama dengan v5.0)
    ════════════════════════════════════════════════ */
 router.get('/search', async (req, res) => {
   const q = sanitizeQuery(req.query.q);
@@ -477,11 +700,7 @@ router.get('/search', async (req, res) => {
 });
 
 /* ════════════════════════════════════════════════
-   GET /api/youtube/stream?q=judul+artis
-   DIPANGGIL v5.0 → resolveAudioForTrack(track)
-   Kontrak:
-     { success: true, videoId, title, artist, duration, thumbnail,
-       artwork, audioUrl, source: 'youtube' }
+   GET /api/youtube/stream (v5.1 — kontrak sama)
    ════════════════════════════════════════════════ */
 router.get('/stream', async (req, res) => {
   const q = sanitizeQuery(req.query.q);
@@ -491,16 +710,13 @@ router.get('/stream', async (req, res) => {
   const cacheKey = hashQuery(q.toLowerCase());
 
   try {
-    /* 1. Cek streamCache (query → videoId) */
     let videoId = null;
     if (!forceRefresh) {
       const cached = cacheGet(streamCache, cacheKey);
       if (cached) videoId = cached.videoId;
     }
 
-    /* 2. Belum ada → search YouTube */
     if (!videoId) {
-      // Keyword "audio" untuk akurasi (menghindari video reaksi / tutorial)
       const searchTerm = `${q} audio`;
       const stdout = await runYtDlp(
         [
@@ -532,12 +748,10 @@ router.get('/stream', async (req, res) => {
       });
     }
 
-    /* 3. Metadata lengkap (untuk durasi/artwork) */
     let meta;
     try {
       meta = await resolveMeta(videoId);
     } catch (e) {
-      // Fallback metadata minimal
       meta = {
         id: videoId,
         videoId,
@@ -551,7 +765,20 @@ router.get('/stream', async (req, res) => {
       };
     }
 
-    /* 4. Return sesuai format v5.0 */
+    let diag = {};
+    try {
+      const entry = await resolveAudioUrl(videoId);
+      diag = {
+        itag: entry.formatId || '',
+        client: entry.client || '',
+        urlExpireInSec: parseUrlExpiry(entry.url),
+        hasN: entry.hasN || false,
+        nSolved: entry.nSolved || false
+      };
+    } catch (e) {
+      if (DEBUG) console.warn('[stream] resolveAudioUrl pre-flight gagal:', e.message);
+    }
+
     return res.json({
       success: true,
       videoId,
@@ -561,7 +788,8 @@ router.get('/stream', async (req, res) => {
       thumbnail: meta.artwork,
       artwork: meta.artwork,
       audioUrl: buildAudioProxyUrl(req, videoId),
-      source: 'youtube'
+      source: 'youtube',
+      ...diag
     });
   } catch (err) {
     const isTimeout = err.killed || /timeout/i.test(err.message || '');
@@ -575,42 +803,138 @@ router.get('/stream', async (req, res) => {
 });
 
 /* ════════════════════════════════════════════════
-   GET /api/youtube/audio?id=VIDEO_ID
-   Proxy stream dengan Range 206 (seek efisien)
-
-   Alur Range negotiation v4.0:
-     1. Browser kirim Range: bytes=X- (open-ended, kasus umum)
-     2. Server HEAD ke CDN → dapat Content-Length N
-     3. Konversi ke Range: bytes=X-(N-1) → YouTube balas 206
-     4. Forward 206 + Content-Range ke browser
-     5. Browser bisa seek efisien (skip byte)
-
-   Fallback chain:
-     • HEAD gagal → kirim tanpa Range → browser terima 200 full
-     • CDN reject 403/410/404 → resolve URL fresh → retry
-     • CDN reject lagi → fallback tanpa Range (200 full)
+   GET /api/youtube/diag?id=VIDEO_ID (v5.1)
+   + hasN / nSolved untuk diagnosis throttle yang lebih akurat.
    ════════════════════════════════════════════════ */
-router.get('/audio', async (req, res) => {
+router.get('/diag', async (req, res) => {
   const videoId = String(req.query.id || '').trim();
   if (!/^[A-Za-z0-9_-]{6,20}$/.test(videoId)) {
     return errorJson(res, 400, 'ERR_RANGE_INVALID', 'Parameter id tidak valid');
   }
 
-  let upstreamStream = null;
+  const started = Date.now();
+  const result = {
+    success: true,
+    videoId,
+    version: '5.1',
+    throttleFix: {
+      jsRuntimes: JS_RUNTIMES,
+      remoteComponents: REMOTE_COMPONENTS || '(disabled)',
+      playerClients: PLAYER_CLIENT_CHAIN,
+      audioFormat: AUDIO_FORMAT_SELECTOR,
+      cacheDir: YTDLP_CACHE_DIR
+    },
+    resolved: null,
+    probe: null,
+    verdict: 'unknown',
+    hint: ''
+  };
 
   try {
-    /* 1. Resolve URL audio */
-    let audioUrl;
+    const entry = await resolveAudioUrl(videoId, { forceFresh: true });
+    result.resolved = {
+      client: entry.client,
+      itag: entry.formatId,
+      host: (() => { try { return new URL(entry.url).host; } catch { return '?'; } })(),
+      expireInSec: parseUrlExpiry(entry.url),
+      hasN: entry.hasN,
+      nSolved: entry.nSolved,
+      nLength: entry.nLength
+    };
+
+    const probeStart = Date.now();
+    let bytesRead = 0;
+    let status = 0;
+    let contentRange = '';
+    let contentLength = '';
+
     try {
-      audioUrl = await resolveAudioUrl(videoId);
+      const r = await axios.get(entry.url, {
+        responseType: 'stream',
+        headers: { 'User-Agent': UA, 'Accept': '*/*', 'Range': 'bytes=0-262143', 'Accept-Encoding': 'identity' },
+        timeout: 8000,
+        maxRedirects: 5,
+        validateStatus: s => s >= 200 && s < 400
+      });
+      status = r.status;
+      contentRange = r.headers['content-range'] || '';
+      contentLength = r.headers['content-length'] || '';
+
+      await new Promise((resolve) => {
+        const timer = setTimeout(() => { try { r.data.destroy(); } catch {} resolve(); }, 7000);
+        r.data.on('data', (chunk) => { bytesRead += chunk.length; });
+        r.data.on('end', () => { clearTimeout(timer); resolve(); });
+        r.data.on('error', () => { clearTimeout(timer); resolve(); });
+      });
     } catch (e) {
-      audioUrl = await resolveAudioUrl(videoId, true);
+      result.probe = { error: e.message };
     }
 
-    /* 2. Dapatkan Content-Length (dari cache atau HEAD) */
+    const elapsed = Math.max(1, Date.now() - probeStart);
+    const kbps = Math.round((bytesRead / 1024) / (elapsed / 1000));
+
+    if (result.probe && !result.probe.error) {
+      result.probe = { status, contentRange, contentLength, bytesRead, elapsedMs: elapsed, kbps };
+    } else if (!result.probe) {
+      result.probe = { status, contentRange, contentLength, bytesRead, elapsedMs: elapsed, kbps };
+    }
+
+    // ★ FIX #5: verdict lebih informatif berdasarkan hasN/nSolved.
+    if (bytesRead < 65536) {
+      result.verdict = 'throttled';
+      if (result.resolved && result.resolved.hasN && !result.resolved.nSolved) {
+        result.hint = 'Parameter n ada di URL tapi kemungkinan belum terpecahkan (nSolved=false). Pastikan yt-dlp >= 2025.11.12 + JS runtime (node/deno) + ejs:github bisa di-fetch.';
+      } else {
+        result.hint = 'Throughput < 64 KB — throttle belum teratasi. Cek yt-dlp --version, JS runtime, dan akses ke GitHub untuk ejs:github.';
+      }
+    } else if (kbps < 60) {
+      result.verdict = 'slow';
+      result.hint = 'Throughput < 60 KB/s — masih bisa jalan tapi berpotensi buffering.';
+    } else {
+      result.verdict = 'ok';
+      result.hint = 'Throughput sehat — audio seharusnya jalan full song tanpa terpotong.';
+    }
+  } catch (e) {
+    result.success = false;
+    result.verdict = 'failed';
+    result.error = e.message;
+    result.hint = 'Resolve URL gagal. Cek /health untuk status yt-dlp dan JS runtime.';
+  }
+
+  result.totalMs = Date.now() - started;
+  return res.json(result);
+});
+
+/* ════════════════════════════════════════════════
+   GET /api/youtube/audio?id=VIDEO_ID (v5.1)
+   ════════════════════════════════════════════════ */
+router.get('/audio', async (req, res) => {
+  const videoId = String(req.query.id || '').trim();
+  if (!/^[A-Za-z0-9_-]{6,20}$/.test(videoId)) {
+    return errorJson(res, 400, 'ERR_RANGE_INVALID', 'Parameter id tidak valid', { videoId });
+  }
+
+  let upstreamStream = null;
+  let clientClosed = false;
+
+  res.on('close', () => {
+    clientClosed = true;
+    if (!res.writableEnded && upstreamStream) {
+      try { upstreamStream.destroy(); } catch {}
+    }
+  });
+
+  try {
+    let entry;
+    try {
+      entry = await resolveAudioUrl(videoId);
+    } catch (e1) {
+      entry = await resolveAudioUrl(videoId, { forceFresh: true });
+    }
+
     let totalLength = cacheGet(lengthCache, videoId)?.length || null;
     if (!totalLength) {
-      totalLength = await getAudioContentLength(audioUrl);
+      totalLength = await probeContentLength(entry.url);
       if (totalLength) {
         cacheSet(lengthCache, videoId, {
           length: totalLength,
@@ -619,11 +943,9 @@ router.get('/audio', async (req, res) => {
       }
     }
 
-    /* 3. Parse Range dari browser */
     const browserRange = parseBrowserRange(req.headers.range);
     const negotiation = negotiateRange(browserRange, totalLength);
 
-    /* 4. Handle Range invalid (416) */
     if (negotiation.invalid) {
       res.status(416);
       res.setHeader('Content-Range', `bytes */${negotiation.totalLength}`);
@@ -634,71 +956,68 @@ router.get('/audio', async (req, res) => {
       });
     }
 
-    /* 5. Bangun header upstream */
-    const upstreamHeaders = {
-      'User-Agent': UA,
-      'Accept': '*/*'
-    };
-    if (negotiation.upstreamRange) {
-      upstreamHeaders['Range'] = negotiation.upstreamRange;
-    }
+    const MAX_ATTEMPTS = 3;
+    let attempt = 0;
+    let upstream = null;
+    let usedEntry = entry;
+    let lastErr = null;
 
-    if (DEBUG) {
-      console.log(`[audio] ${videoId} → browserRange=${JSON.stringify(browserRange)} total=${totalLength} upstream=${negotiation.upstreamRange}`);
-    }
+    while (attempt < MAX_ATTEMPTS) {
+      attempt++;
 
-    /* 6. Request GET ke CDN YouTube */
-    let upstream;
-    try {
-      upstream = await axios.get(audioUrl, {
-        responseType: 'stream',
-        headers: upstreamHeaders,
-        timeout: UPSTREAM_TIMEOUT,
-        maxRedirects: 5,
-        validateStatus: s => s >= 200 && s < 400
-      });
-    } catch (err) {
-      const status = err.response?.status;
-      // CDN menolak URL cache (expired/di-block) → resolve fresh + retry
-      if (status === 403 || status === 410 || status === 404) {
-        if (DEBUG) console.warn(`[audio] CDN ${status} → retry dengan fresh URL`);
-        urlCache.delete(videoId);
-        lengthCache.delete(videoId);
+      const headers = {
+        'User-Agent': UA,
+        'Accept': '*/*',
+        'Accept-Encoding': 'identity'
+      };
+      if (negotiation.upstreamRange) headers['Range'] = negotiation.upstreamRange;
 
-        const freshUrl = await resolveAudioUrl(videoId, true);
-        const retryHeaders = { 'User-Agent': UA, 'Accept': '*/*' };
+      try {
+        upstream = await axios.get(usedEntry.url, {
+          responseType: 'stream',
+          headers,
+          timeout: UPSTREAM_TIMEOUT,
+          maxRedirects: 5,
+          validateStatus: s => s >= 200 && s < 400
+        });
+        break;
+      } catch (err) {
+        lastErr = err;
+        const st = err.response?.status;
 
-        // Coba dengan Range kalau ada (biar seek efisien tetap terjaga)
-        // Fallback tanpa Range kalau CDN masih menolak
-        if (negotiation.upstreamRange) retryHeaders['Range'] = negotiation.upstreamRange;
+        if (st === 403 || st === 410 || st === 404) {
+          if (DEBUG) console.warn(`[audio] CDN ${st} (attempt ${attempt}) → fresh URL + client berikutnya`);
 
-        try {
-          upstream = await axios.get(freshUrl, {
-            responseType: 'stream',
-            headers: retryHeaders,
-            timeout: UPSTREAM_TIMEOUT,
-            maxRedirects: 5,
-            validateStatus: s => s >= 200 && s < 400
-          });
-        } catch (err2) {
-          // Retry terakhir tanpa Range (paling kompatibel)
-          delete retryHeaders['Range'];
-          upstream = await axios.get(freshUrl, {
-            responseType: 'stream',
-            headers: retryHeaders,
-            timeout: UPSTREAM_TIMEOUT,
-            maxRedirects: 5,
-            validateStatus: s => s >= 200 && s < 400
-          });
+          const nextIdx = (usedEntry.clientIndex + 1) % PLAYER_CLIENT_CHAIN.length;
+          urlCache.delete(videoId);
+          lengthCache.delete(videoId);
+
+          try {
+            usedEntry = await resolveAudioUrl(videoId, { forceFresh: true, clientIndex: nextIdx });
+          } catch (e2) {
+            if (DEBUG) console.warn('[audio] resolve ulang gagal:', e2.message);
+            break;
+          }
+
+          totalLength = await probeContentLength(usedEntry.url);
+          if (totalLength) {
+            cacheSet(lengthCache, videoId, { length: totalLength, expiresAt: Date.now() + LENGTH_TTL_MS });
+          }
+          continue;
         }
-      } else {
         throw err;
       }
     }
 
+    if (!upstream) {
+      return errorJson(res, 502, 'ERR_CDN_REJECTED',
+        'CDN YouTube menolak permintaan audio',
+        { error: lastErr?.message, videoId, attempts: attempt }
+      );
+    }
+
     upstreamStream = upstream.data;
 
-    /* 7. Forward status & headers */
     res.status(upstream.status);
 
     const forwardHeaders = [
@@ -716,17 +1035,10 @@ router.get('/audio', async (req, res) => {
     if (!res.getHeader('accept-ranges')) res.setHeader('Accept-Ranges', 'bytes');
     if (!res.getHeader('content-type')) res.setHeader('Content-Type', 'audio/mp4');
 
-    /* 8. Pipe dengan error & disconnect handling */
     upstreamStream.on('error', (e) => {
       if (DEBUG) console.warn('[audio] stream error:', e.message);
       if (!res.headersSent) res.status(502);
       try { res.end(); } catch {}
-    });
-
-    req.on('close', () => {
-      if (upstreamStream) {
-        try { upstreamStream.destroy(); } catch {}
-      }
     });
 
     upstreamStream.pipe(res);
@@ -735,30 +1047,24 @@ router.get('/audio', async (req, res) => {
       try { upstreamStream.destroy(); } catch {}
     }
 
-    const isTimeout = err.code === 'ECONNABORTED' || err.code === 'ETIMEDOUT' || err.killed;
-    const status = isTimeout ? 504
-      : (err.response?.status === 416 ? 416 : 502);
-
-    if (!res.headersSent) {
-      return errorJson(res, status,
-        isTimeout ? 'ERR_YTDLP_TIMEOUT'
-          : (err.response?.status === 416 ? 'ERR_RANGE_INVALID' : 'ERR_CDN_REJECTED'),
-        isTimeout ? 'Timeout saat streaming audio'
-          : (err.response?.status === 416 ? 'Range tidak valid'
-            : 'Gagal streaming audio dari YouTube'),
-        { error: err.message, videoId }
-      );
+    if (clientClosed || res.headersSent) {
+      try { res.end(); } catch {}
+      return;
     }
-    try { res.end(); } catch {}
+
+    const isTimeout = err.code === 'ECONNABORTED' || err.code === 'ETIMEDOUT' || err.killed;
+    const status = isTimeout ? 504 : 502;
+
+    return errorJson(res, status,
+      isTimeout ? 'ERR_YTDLP_TIMEOUT' : 'ERR_CDN_REJECTED',
+      isTimeout ? 'Timeout saat streaming audio' : 'Gagal streaming audio dari YouTube',
+      { error: err.message, videoId }
+    );
   }
 });
 
 /* ════════════════════════════════════════════════
-   GET /api/youtube/lyrics?q=judul+artis
-   DIPANGGIL v5.0 → fetchLyrics(track) [sumber #1]
-   Proxy LRCLIB — kontrak response:
-     { success: true, query, count, lyrics: { id, trackName, artistName,
-       albumName, duration, syncedLyrics, plainLyrics } | null }
+   GET /api/youtube/lyrics?q= (v5.1 — sama dengan v5.0)
    ════════════════════════════════════════════════ */
 router.get('/lyrics', async (req, res) => {
   const q = sanitizeQuery(req.query.q);
@@ -771,7 +1077,7 @@ router.get('/lyrics', async (req, res) => {
   try {
     const response = await axios.get('https://lrclib.net/api/search', {
       params: { q },
-      timeout: 10000,
+      timeout: LYRICS_TIMEOUT_MS,
       headers: { 'User-Agent': LRCLIB_UA }
     });
 
@@ -811,7 +1117,7 @@ router.get('/lyrics', async (req, res) => {
 });
 
 /* ════════════════════════════════════════════════
-   CATCH-ALL 404 untuk sub-router
+   CATCH-ALL 404 (v5.1 — sama dengan v5.0)
    ════════════════════════════════════════════════ */
 router.use((req, res) => {
   errorJson(res, 404, 'ERR_NOT_FOUND',
@@ -821,6 +1127,7 @@ router.use((req, res) => {
       path: req.originalUrl,
       availableEndpoints: [
         'GET /api/youtube/health',
+        'GET /api/youtube/diag?id=VIDEO_ID',
         'GET /api/youtube/search?q=&limit=',
         'GET /api/youtube/stream?q=',
         'GET /api/youtube/audio?id=VIDEO_ID',
