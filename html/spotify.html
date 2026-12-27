@@ -20,7 +20,7 @@
     <a href="../index.html" class="logo-brand"><i class="fas fa-crown"></i><h1>IRGXYMODS</h1></a>
     <div class="header-actions">
       <div style="position:relative;display:inline-block;">
-        <button class="settings-btn" id="settingsToggle"><i class="fas fa-cog"></i></button>
+        <button class="settings-btn" id="settingsToggle" aria-label="Pengaturan"><i class="fas fa-cog"></i></button>
         <div class="settings-dropdown" id="settingsDropdown">
           <a href="login.html" class="dropdown-item"><i class="fas fa-sign-in-alt"></i> Login</a>
           <div class="dropdown-divider"></div>
@@ -34,19 +34,17 @@
     </div>
   </div>
 
-  <!-- NAV TABS — LENGKAP & KONSISTEN -->
   <div class="nav-tabs-container">
     <div class="nav-tabs">
       <a href="../index.html" class="nav-tab">Aplikasi Mod</a>
       <a href="irgxymods.html" class="nav-tab">IrgxyMods</a>
       <a href="acount.html" class="nav-tab">Akun Premium</a>
-      <a href="ali_motion.html" class="nav-tab" aria-current="page"><i class="fas fa-film" aria-hidden="true"></i> Alight Motion</a>
-      <a href="searching.html" class="nav-tab" aria-current="page"><i class="fas fa-magnifying-glass"></i> Searching</a>
+      <a href="ali_motion.html" class="nav-tab"><i class="fas fa-film" aria-hidden="true"></i> Alight Motion</a>
+      <a href="searching.html" class="nav-tab"><i class="fas fa-magnifying-glass"></i> Searching</a>
       <a href="fitur.html" class="nav-tab">Fitur Eksklusif</a>
-      <a href="testimoni.html" class="nav-tab">Testimoni</a>
       <a href="cheat.html" class="nav-tab">Cheat Game</a>
       <a href="jadwalsholat.html" class="nav-tab"><i class="fas fa-mosque"></i> Jadwal Sholat</a>
-      <a href="alquran_v4.html" class="nav-tab"><i class="fas fa-book-quran"></i> Al-Qur'an</a>
+      <a href="alquran.html" class="nav-tab"><i class="fas fa-book-quran"></i> Al-Qur'an</a>
       <a href="tiktok.html" class="nav-tab"><i class="fab fa-tiktok"></i> TikTok</a>
       <a href="youtube.html" class="nav-tab"><i class="fab fa-youtube"></i> YouTube</a>
       <a href="instagram_v4.html" class="nav-tab"><i class="fab fa-instagram"></i> Instagram</a>
@@ -55,11 +53,11 @@
       <a href="compressvideo.html" class="nav-tab"><i class="fas fa-compress"></i> Compress Video</a>
       <a href="iqcgenerator.html" class="nav-tab"><i class="fas fa-comments"></i> IQC Generator</a>
       <a href="qris-barcode.html" class="nav-tab"><i class="fas fa-qrcode"></i> QRIS &amp; Barcode</a>
-      <a href="spotify.html" class="nav-tab active"><i class="fab fa-spotify"></i> Spotify</a>
+      <a href="spotify.html" class="nav-tab active" aria-current="page"><i class="fab fa-spotify"></i> Spotify</a>
       <a href="testspeed.html" class="nav-tab"><i class="fas fa-tachometer-alt"></i> Test Speed</a>
       <a href="base64_v7.html" class="nav-tab"><i class="fas fa-code"></i> Base64</a>
       <a href="emulator_terminal.html" class="nav-tab"><i class="fas fa-terminal"></i> Emulator Terminal</a>
-      <a href="shortlink-bypass.html" class="nav-tab" aria-current="page"><i class="fas fa-unlink" aria-hidden="true"></i> Shortlink Bypass</a>
+      <a href="shortlink-bypass.html" class="nav-tab"><i class="fas fa-unlink" aria-hidden="true"></i> Shortlink Bypass</a>
       <a href="proyek.html" class="nav-tab">Proyek Saya</a>
       <a href="portofolio.html" class="nav-tab">Portofolio</a>
       <a href="kontak.html" class="nav-tab">Kontak</a>
@@ -98,7 +96,7 @@
       </div>
 
       <div class="sp-playlist-header">
-        <span>Playlist Saya</span>
+        <span>Playlist</span>
         <button class="sp-icon-btn-sm" id="spCreatePlaylist" title="Buat playlist baru">
           <i class="fas fa-plus"></i>
         </button>
@@ -106,20 +104,19 @@
       <div class="sp-playlist-list" id="spPlaylistList">
         <div class="sp-sidebar-empty">
           <i class="fas fa-music"></i>
-          <p>Belum ada playlist</p>
-          <small>Buat playlist pertamamu</small>
+          <p>Memuat playlist...</p>
         </div>
       </div>
 
       <div class="sp-sidebar-footer">
         <div class="sp-user-chip" id="spUserChip">
-          <div class="sp-user-avatar" id="spUserAvatar"><i class="fas fa-user"></i></div>
+          <div class="sp-user-avatar" id="spUserAvatar"><i class="fas fa-headphones"></i></div>
           <div class="sp-user-meta">
-            <div class="sp-user-name" id="spUserName">Guest</div>
-            <div class="sp-user-status" id="spUserStatus">Belum login</div>
+            <div class="sp-user-name" id="spUserName">Mode Publik</div>
+            <div class="sp-user-status" id="spUserStatus">Tanpa API Key • Preview 30s</div>
           </div>
-          <button class="sp-icon-btn-sm" id="spUserMenuBtn" aria-label="Menu pengguna">
-            <i class="fas fa-ellipsis-h"></i>
+          <button class="sp-icon-btn-sm" id="spUserMenuBtn" aria-label="Info mode">
+            <i class="fas fa-info-circle"></i>
           </button>
         </div>
       </div>
@@ -140,10 +137,11 @@
       <div class="sp-topbar-search" id="spTopbarSearch">
         <i class="fas fa-search"></i>
         <input type="search" id="spSearchInput" placeholder="Cari lagu, artist, album..." autocomplete="off" spellcheck="false" />
-        <button class="sp-search-clear" id="spSearchClear" hidden><i class="fas fa-times"></i></button>
+        <button class="sp-search-clear" id="spSearchClear" hidden aria-label="Hapus pencarian"><i class="fas fa-times"></i></button>
       </div>
 
       <div class="sp-topbar-right">
+        <span class="sp-public-badge" title="Streaming preview publik tanpa login"><i class="fas fa-bolt"></i> Publik • 30s</span>
         <button class="sp-btn-outline" id="spLoginBtn" hidden>
           <i class="fab fa-spotify"></i> Login Spotify
         </button>
@@ -154,7 +152,6 @@
             <i class="fas fa-chevron-down"></i>
           </button>
           <div class="sp-user-dropdown" id="spUserDropdown">
-            <a href="#/profile"><i class="fas fa-user"></i> Profil</a>
             <a href="#/library"><i class="fas fa-book"></i> Koleksi</a>
             <hr />
             <button id="spLogoutBtn"><i class="fas fa-sign-out-alt"></i> Keluar</button>
@@ -176,7 +173,7 @@
 <!-- ══════════════ PLAYER BAR ══════════════ -->
 <div class="sp-player-bar" id="spPlayerBar" role="region" aria-label="Pemutar musik">
   <div class="sp-player-left">
-    <div class="sp-now-cover" id="spNowCover"><i class="fas fa-music"></i></div>
+    <div class="sp-now-cover" id="spNowCover" title="Buka tampilan penuh"><i class="fas fa-music"></i></div>
     <div class="sp-now-meta">
       <div class="sp-now-title" id="spNowTitle">Tidak ada lagu</div>
       <div class="sp-now-artist" id="spNowArtist">—</div>
@@ -206,7 +203,7 @@
 
   <div class="sp-player-right">
     <button class="sp-icon-btn sp-hide-sm" id="spQueueBtn" aria-label="Antrian"><i class="fas fa-list"></i></button>
-    <button class="sp-icon-btn sp-hide-sm" id="spDeviceBtn" aria-label="Perangkat"><i class="fas fa-tv"></i></button>
+    <button class="sp-icon-btn sp-hide-sm" id="spDeviceBtn" aria-label="Info pemutar"><i class="fas fa-tv"></i></button>
     <button class="sp-icon-btn" id="spVolumeBtn" aria-label="Bisukan"><i class="fas fa-volume-up"></i></button>
     <div class="sp-volume">
       <div class="sp-volume-track" id="spVolumeTrack">
@@ -224,7 +221,7 @@
 <aside class="sp-queue-drawer" id="spQueueDrawer" hidden>
   <div class="sp-drawer-header">
     <h3><i class="fas fa-list"></i> Antrian</h3>
-    <button class="sp-icon-btn-sm" id="spQueueClose"><i class="fas fa-times"></i></button>
+    <button class="sp-icon-btn-sm" id="spQueueClose" aria-label="Tutup antrian"><i class="fas fa-times"></i></button>
   </div>
   <div class="sp-drawer-body" id="spQueueBody">
     <div class="sp-drawer-empty">Antrian kosong</div>
@@ -233,13 +230,13 @@
 
 <!-- NOW PLAYING FULLSCREEN -->
 <section class="sp-now-fullscreen" id="spNowFullscreen" hidden>
-  <button class="sp-now-close" id="spNowClose"><i class="fas fa-chevron-down"></i></button>
+  <button class="sp-now-close" id="spNowClose" aria-label="Tutup tampilan penuh"><i class="fas fa-chevron-down"></i></button>
   <div class="sp-now-bg" id="spNowBg"></div>
   <div class="sp-now-content">
     <div class="sp-now-cover-lg" id="spNowCoverLg"><i class="fas fa-music"></i></div>
     <h2 class="sp-now-title-lg" id="spNowTitleLg">—</h2>
     <p class="sp-now-artist-lg" id="spNowArtistLg">—</p>
-    <div class="sp-now-lyrics" id="spNowLyrics">Login dengan Spotify Premium untuk lirik</div>
+    <div class="sp-now-lyrics" id="spNowLyrics">Mode Publik Aktif — Preview 30 detik tanpa login</div>
   </div>
 </section>
 
@@ -324,7 +321,6 @@
 </footer>
 
 <script src="https://unpkg.com/aos@2.3.1/dist/aos.js"></script>
-<script src="https://sdk.scdn.co/spotify-player.js"></script>
 <script src="../js/main.js"></script>
 <script src="../js/spotify.js" defer></script>
 </body>
