@@ -1,18 +1,40 @@
 /* ================================================================
-   IRGXYMODS — SPOTIFY CLONE (spotify.js v5.0)
+   IRGXYMODS — SPOTIFY CLONE (spotify.js v5.2)
    Path   : js/spotify.js
-   Match  : html/spotify.html v4 + css/spotify.css v4
-            + app/api/youtube/route.js v3.0 + server.js v2
-   Features:
-     • Home / Search / Album / Artist / Playlist / Library / Liked
-       / Recent / Profile (9 view SPA)
+   Match  : html/spotify.html v4 + css/spotify.css v4.1
+            + app/api/youtube/route.js v5.1 + server.js v2
+
+   CHANGELOG v5.2 (patch dari v5.1):
+     🐛 FIX #1: API_OVERRIDE baca window.IRGXY_BACKEND_URL
+                (set dari js/main.js) sebelum placeholder.
+     🐛 FIX #2: playNext() respect repeat='off' — stop di
+                track terakhir, tidak wrap-around.
+     🐛 FIX #3: handleGlobalClick() deteksi context dari
+                parent .sp-tracklist / #spQueueDrawer /
+                .sp-card-grid → queue akurat per view.
+     🐛 FIX #4: renderQueue() hapus addEventListener
+                langsung — andalkan handleGlobalClick +
+                deteksi #spQueueDrawer → tidak double-play.
+     🐛 FIX #5: syncLyrics() pakai getBoundingClientRect
+                (bukan offsetTop) → auto-scroll akurat.
+     🐛 FIX #6: Audio error handler retry 1× dengan URL
+                fresh — expired URL auto-recover.
+     🐛 FIX #7: playTrack catch clear track.audioUrl
+                → bad URL tidak ter-cache permanen.
+     🐛 FIX #8: resolveAudioForTrack dedupe concurrent
+                calls via track._resolvePromise.
+     ✨ MINOR #1: togglePlay fallback → recentTracks →
+                  likedTracks (bukan trackCache arbitrary).
+     ✨ MINOR #2: Context menu close saat klik track.
+
+   Fitur tetap (tidak berubah dari v5.1):
+     • 9 view SPA (#/home, /search, /album/:id, /artist/:id,
+       /playlist/:id, /library, /liked, /recent, /profile)
      • Player full song via YouTube proxy (Range 206)
-     • Lyrics sync via backend /api/youtube/lyrics → LRCLIB fallback
-     • Context menu right-click (Antrian, Playlist, Copy Link, dst.)
-     • Custom playlist persist full track object (fix reload bug)
-     • Browser notification untuk track change
-     • 4 modal: Settings, Create Playlist, Add to Playlist, Edit Profile
-     • Keyboard shortcuts, Media Session, search history, persistence
+     • Metadata iTunes Search API (tanpa API Key)
+     • Lirik: backend /api/youtube/lyrics → LRCLIB → mock
+     • Context menu right-click, custom playlist persist
+     • 4 modal, keyboard shortcuts, Media Session, persistence
    ================================================================ */
 (function () {
   'use strict';
@@ -26,12 +48,16 @@
   /* ═══════════════════════════════════════════════
      CONFIG
      ═══════════════════════════════════════════════ */
-  const API_OVERRIDE = 'YOUR_BACKEND_URL_HERE';
+  /* 🐛 FIX #1 (v5.2) — baca window.IRGXY_BACKEND_URL dulu.
+     Placeholder 'YOUR_BACKEND_URL_HERE' → same-origin. */
+  const API_OVERRIDE_RAW = (typeof window !== 'undefined' && window.IRGXY_BACKEND_URL)
+    ? String(window.IRGXY_BACKEND_URL).replace(/\/+$/, '')
+    : 'YOUR_BACKEND_URL_HERE';
+
+  const API_OVERRIDE = API_OVERRIDE_RAW === 'YOUR_BACKEND_URL_HERE' ? '' : API_OVERRIDE_RAW;
 
   const CONFIG = {
-    apiBase: (API_OVERRIDE && API_OVERRIDE !== 'YOUR_BACKEND_URL_HERE')
-      ? String(API_OVERRIDE).replace(/\/+$/, '')
-      : window.location.origin,
+    apiBase: API_OVERRIDE || window.location.origin,
     itunes: 'https://itunes.apple.com',
     lrclib: 'https://lrclib.net',
     country: 'ID',
@@ -58,6 +84,19 @@
     const s = total % 60;
     return `${m}:${s < 10 ? '0' : ''}${s}`;
   };
+
+  function attachImgFallback(img, icon = 'fa-music') {
+    if (!img) return;
+    img.addEventListener('error', function () {
+      if (this.dataset.fallbackApplied) return;
+      this.dataset.fallbackApplied = '1';
+      const parent = this.parentElement;
+      if (parent) {
+        parent.innerHTML =
+          `<div style="width:100%;height:100%;display:flex;align-items:center;justify-content:center;color:#666;background:rgba(255,255,255,0.05);border-radius:inherit"><i class="fas ${icon}"></i></div>`;
+      }
+    }, { once: true });
+  }
 
   const toast = (msg, type = 'success') => {
     const container = $('#toastContainer');
@@ -260,6 +299,8 @@
     audio.addEventListener('play', () => {
       State.isPlaying = true;
       State.playStartTime = Date.now();
+      /* Reset retry counter saat playback sukses */
+      if (State.currentTrack) State.currentTrack._audioRetries = 0;
       updatePlayPauseUI();
     });
 
@@ -281,13 +322,43 @@
       }
       State.isPlaying = false;
       updatePlayPauseUI();
-      if (State.repeat === 'context' || State.queue.length > 1) {
+      /* Auto-advance — playNext() sendiri yang decide stop vs continue */
+      if (State.repeat === 'context') {
+        playNext();
+      } else if (State.queue.length > 1 && State.queueIndex < State.queue.length - 1) {
         playNext();
       }
     });
 
+    /* 🐛 FIX #6 (v5.2) — retry 1× dengan URL fresh saat audio error.
+       Sebab: URL yt-dlp bisa expired saat mid-playback (~25 menit). */
     audio.addEventListener('error', () => {
       if (State.loadingAudio) return;
+      const track = State.currentTrack;
+      if (!track) return;
+
+      if (!track._audioRetries) track._audioRetries = 0;
+
+      if (track._audioRetries < 1) {
+        track._audioRetries++;
+        track.audioUrl = null; // clear cache → re-resolve
+        toast('Memuat ulang audio...', 'info');
+
+        resolveAudioForTrack(track).then(url => {
+          audio.src = url;
+          audio.currentTime = 0;
+          return audio.play();
+        }).then(() => {
+          State.isPlaying = true;
+          updatePlayPauseUI();
+        }).catch(() => {
+          toast('Audio gagal diputar. Coba lagu lain.', 'error');
+          State.isPlaying = false;
+          updatePlayPauseUI();
+        });
+        return;
+      }
+
       toast('Audio gagal diputar. Coba lagu lain.', 'error');
       State.isPlaying = false;
       updatePlayPauseUI();
@@ -379,30 +450,40 @@
   /* ═══════════════════════════════════════════════
      AUDIO RESOLVE (YouTube backend + iTunes fallback)
      ═══════════════════════════════════════════════ */
-  async function resolveAudioForTrack(track) {
-    if (track.audioUrl) return track.audioUrl;
+  /* 🐛 FIX #8 (v5.2) — dedupe concurrent resolve via
+     track._resolvePromise. Cegah 2× yt-dlp call saat
+     user klik cepat. */
+  function resolveAudioForTrack(track) {
+    if (track.audioUrl) return Promise.resolve(track.audioUrl);
+    if (track._resolvePromise) return track._resolvePromise;
 
-    const q = `${track.name} ${track.artist}`.trim();
-    try {
-      const url = `${CONFIG.apiBase}/api/youtube/stream?q=${encodeURIComponent(q)}`;
-      const res = await fetch(url);
-      if (res.ok) {
-        const data = await res.json();
-        if (data && data.success && data.audioUrl) {
-          track.audioUrl = data.audioUrl;
-          return data.audioUrl;
+    track._resolvePromise = (async () => {
+      const q = `${track.name} ${track.artist}`.trim();
+      try {
+        const url = `${CONFIG.apiBase}/api/youtube/stream?q=${encodeURIComponent(q)}`;
+        const res = await fetch(url);
+        if (res.ok) {
+          const data = await res.json();
+          if (data && data.success && data.audioUrl) {
+            track.audioUrl = data.audioUrl;
+            return data.audioUrl;
+          }
         }
+      } catch (e) {
+        console.warn('[Spotify] YouTube resolve gagal:', e.message);
       }
-    } catch (e) {
-      console.warn('[Spotify] YouTube resolve gagal:', e.message);
-    }
 
-    // Fallback: iTunes preview (30s)
-    if (track.previewUrl) {
-      track.audioUrl = track.previewUrl;
-      return track.previewUrl;
-    }
-    throw new Error('Audio tidak tersedia untuk lagu ini');
+      // Fallback: iTunes preview (30s)
+      if (track.previewUrl) {
+        track.audioUrl = track.previewUrl;
+        return track.previewUrl;
+      }
+      throw new Error('Audio tidak tersedia untuk lagu ini');
+    })().finally(() => {
+      track._resolvePromise = null;
+    });
+
+    return track._resolvePromise;
   }
 
   /* ═══════════════════════════════════════════════
@@ -412,7 +493,6 @@
     if (!track) return [];
     const q = `${track.name} ${track.artist}`.trim();
 
-    // 1. Coba backend /api/youtube/lyrics (proxy LRCLIB)
     try {
       const url = `${CONFIG.apiBase}/api/youtube/lyrics?q=${encodeURIComponent(q)}`;
       const res = await fetch(url);
@@ -431,7 +511,6 @@
       console.warn('[Spotify] Backend lyrics gagal:', e.message);
     }
 
-    // 2. Fallback: LRCLIB direct
     try {
       const url = `${CONFIG.lrclib}/api/search?q=${encodeURIComponent(q)}`;
       const res = await fetch(url);
@@ -451,7 +530,6 @@
       console.warn('[Spotify] LRCLIB direct gagal:', e.message);
     }
 
-    // 3. Mock
     return generateMockLyrics(track);
   }
 
@@ -513,26 +591,46 @@
     syncLyrics();
   }
 
+  /* 🐛 FIX #5 (v5.2) — pakai getBoundingClientRect untuk
+     hitung offset relatif scroller (bukan offsetTop yang
+     tergantung positioned ancestor). */
   function syncLyrics() {
     const container = $('#spLyricsLines');
     if (!container || !State.lyrics.length) return;
+
     const current = State.progressSec;
     const lines = $$('.sp-lyrics-line', container);
+
     let activeIdx = -1;
     for (let i = 0; i < State.lyrics.length; i++) {
       if (State.lyrics[i].time <= current) activeIdx = i;
       else break;
     }
+
     lines.forEach((el, i) => {
       el.classList.toggle('active', i === activeIdx);
       el.classList.toggle('past', i < activeIdx);
     });
+
     if (activeIdx >= 0 && lines[activeIdx]) {
       const target = lines[activeIdx];
-      const offset = target.offsetTop - container.clientHeight / 2 + target.clientHeight / 2;
+      const scroller = container.closest('.sp-now-lyrics') || container.parentElement || container;
+
+      /* Hitung posisi target relatif terhadap scroller */
+      const targetRect = target.getBoundingClientRect();
+      const scrollerRect = scroller.getBoundingClientRect();
+      const targetTopInScroller = (targetRect.top - scrollerRect.top) + scroller.scrollTop;
+      const offset = targetTopInScroller - scroller.clientHeight / 2 + targetRect.height / 2;
+
       try {
-        container.scrollTo({ top: Math.max(0, offset), behavior: 'smooth' });
-      } catch {}
+        if (scroller.scrollTo) {
+          scroller.scrollTo({ top: Math.max(0, offset), behavior: 'smooth' });
+        } else {
+          scroller.scrollTop = Math.max(0, offset);
+        }
+      } catch {
+        scroller.scrollTop = Math.max(0, offset);
+      }
     }
   }
 
@@ -565,7 +663,7 @@
     $$('.sp-track').forEach(el => {
       const id = el.dataset.trackId;
       if (!id) return;
-      const btn = el.querySelector('.sp-track-actions button');
+      const btn = el.querySelector('.sp-track-actions button[data-action="like"], .sp-track-actions button');
       if (!btn) return;
       const liked = State.likedIds.has(id);
       btn.classList.toggle('liked', liked);
@@ -655,7 +753,6 @@
 
   function migrateCustomPlaylists() {
     State.customPlaylists = State.customPlaylists.map(pl => {
-      // Migrasi dari format lama (trackIds) → format baru (tracks[])
       if (!Array.isArray(pl.tracks)) {
         if (Array.isArray(pl.trackIds)) {
           pl.tracks = pl.trackIds
@@ -709,6 +806,9 @@
   async function playTrack(track, contextTracks = null) {
     if (!track) { toast('Lagu tidak valid', 'error'); return; }
 
+    /* Cegah duplicate playTrack saat track sama masih loading */
+    if (State.loadingAudio === track.id) return;
+
     const audio = ensureAudio();
     const prevTrackId = State.currentTrack?.id;
     State.loadingAudio = track.id;
@@ -733,6 +833,7 @@
       audio.src = audioUrl;
       audio.currentTime = 0;
       audio.volume = State.muted ? 0 : State.volume;
+      if (!track._audioRetries) track._audioRetries = 0;
 
       await audio.play();
       State.isPlaying = true;
@@ -756,10 +857,11 @@
         renderLyrics(track, lines);
       }
 
-      // Autoplay setting
       if (!State.settings.autoplay) audio.pause();
     } catch (err) {
       console.error('[Spotify] Play error:', err);
+      /* 🐛 FIX #7 (v5.2) — clear bad URL cache agar retry sukses */
+      if (track) track.audioUrl = null;
       toast('Gagal memutar: ' + err.message, 'error');
       State.isPlaying = false;
       updatePlayPauseUI();
@@ -771,8 +873,21 @@
   function togglePlay() {
     const audio = ensureAudio();
     if (!State.currentTrack) {
-      const first = State.currentTracks[0] || State.trackCache.values().next().value;
-      if (first) playTrack(first, State.currentTracks);
+      /* ✨ MINOR #1 (v5.2) — fallback chain: currentTracks →
+         recentTracks → likedTracks (bukan trackCache arbitrary). */
+      let first = null;
+      let ctx = [];
+      if (State.currentTracks.length) {
+        first = State.currentTracks[0];
+        ctx = State.currentTracks;
+      } else if (State.recentTracks.length) {
+        first = State.recentTracks[0];
+        ctx = State.recentTracks;
+      } else if (State.likedTracks.length) {
+        first = State.likedTracks[0];
+        ctx = State.likedTracks;
+      }
+      if (first) playTrack(first, ctx);
       else toast('Pilih lagu terlebih dahulu', 'info');
       return;
     }
@@ -788,15 +903,31 @@
     }
   }
 
+  /* 🐛 FIX #2 (v5.2) — respect repeat='off' saat di track terakhir */
   function playNext() {
     if (!State.queue.length) return;
+
+    let newIndex;
     if (State.shuffle && State.queue.length > 1) {
-      let next = State.queueIndex;
-      while (next === State.queueIndex) next = Math.floor(Math.random() * State.queue.length);
-      State.queueIndex = next;
+      newIndex = State.queueIndex;
+      while (newIndex === State.queueIndex) {
+        newIndex = Math.floor(Math.random() * State.queue.length);
+      }
     } else {
-      State.queueIndex = (State.queueIndex + 1) % State.queue.length;
+      newIndex = State.queueIndex + 1;
+      if (newIndex >= State.queue.length) {
+        if (State.repeat === 'context') {
+          newIndex = 0; // loop ke awal
+        } else {
+          // repeat='off' → stop di akhir queue
+          State.isPlaying = false;
+          updatePlayPauseUI();
+          return;
+        }
+      }
     }
+
+    State.queueIndex = newIndex;
     const track = State.queue[State.queueIndex];
     if (track) playTrack(track, State.queue);
   }
@@ -884,9 +1015,15 @@
     if (!t) return;
 
     const coverEl = $('#spNowCover');
-    if (coverEl) coverEl.innerHTML = t.artwork
-      ? `<img src="${esc(t.artwork)}" alt="">`
-      : '<i class="fas fa-music"></i>';
+    if (coverEl) {
+      coverEl.innerHTML = t.artwork
+        ? `<img src="${esc(t.artwork)}" alt="">`
+        : '<i class="fas fa-music"></i>';
+      if (t.artwork) {
+        const img = coverEl.querySelector('img');
+        attachImgFallback(img, 'fa-music');
+      }
+    }
 
     const nt = $('#spNowTitle');
     const na = $('#spNowArtist');
@@ -902,9 +1039,15 @@
     if (bg) bg.style.backgroundImage = t.artwork ? `url("${t.artwork}")` : 'none';
 
     const lgCover = $('#spNowCoverLg');
-    if (lgCover) lgCover.innerHTML = t.artwork
-      ? `<img src="${esc(t.artwork)}" alt="">`
-      : '<i class="fas fa-music"></i>';
+    if (lgCover) {
+      lgCover.innerHTML = t.artwork
+        ? `<img src="${esc(t.artwork)}" alt="">`
+        : '<i class="fas fa-music"></i>';
+      if (t.artwork) {
+        const img = lgCover.querySelector('img');
+        attachImgFallback(img, 'fa-music');
+      }
+    }
 
     updateLikeUI();
     $$('.sp-track').forEach(el => el.classList.toggle('playing', el.dataset.trackId === t.id));
@@ -972,7 +1115,10 @@
     if (numEl) numEl.textContent = index + 1;
     const img = row.querySelector('.sp-track-img img');
     if (img) {
-      if (track.artworkSmall) img.src = track.artworkSmall;
+      if (track.artworkSmall) {
+        img.src = track.artworkSmall;
+        attachImgFallback(img, 'fa-music');
+      }
       img.alt = track.name;
       img.loading = 'lazy';
     }
@@ -1030,7 +1176,11 @@
         card.dataset.trackId = item.id;
         card.dataset.action = 'play';
         const img = card.querySelector('.sp-card-img-wrap img');
-        if (img) { img.src = item.artwork || ''; img.alt = item.name; }
+        if (img) {
+          img.src = item.artwork || '';
+          img.alt = item.name;
+          attachImgFallback(img, 'fa-music');
+        }
         const title = card.querySelector('.sp-card-title'); if (title) title.textContent = item.name;
         const desc = card.querySelector('.sp-card-desc'); if (desc) desc.textContent = item.artist;
       } else if (type === 'album') {
@@ -1039,7 +1189,11 @@
         card.dataset.albumId = item.id;
         card.dataset.action = 'open-album';
         const img = card.querySelector('.sp-card-img-wrap img');
-        if (img) { img.src = item.artwork || ''; img.alt = item.name; }
+        if (img) {
+          img.src = item.artwork || '';
+          img.alt = item.name;
+          attachImgFallback(img, 'fa-music');
+        }
         const title = card.querySelector('.sp-card-title'); if (title) title.textContent = item.name;
         const desc = card.querySelector('.sp-card-desc');
         if (desc) desc.textContent = item.artist + (item.year ? ` • ${item.year}` : '');
@@ -1049,7 +1203,11 @@
         card.dataset.artistId = item.id;
         card.dataset.action = 'open-artist';
         const img = card.querySelector('.sp-card-img-wrap img');
-        if (img) { img.src = item.artwork || ''; img.alt = item.name; }
+        if (img) {
+          img.src = item.artwork || '';
+          img.alt = item.name;
+          attachImgFallback(img, 'fa-music');
+        }
         const title = card.querySelector('.sp-card-title'); if (title) title.textContent = item.name;
       } else if (type === 'playlist') {
         card = cloneTemplate('playlistCardTemplate');
@@ -1059,11 +1217,17 @@
         const imgWrap = card.querySelector('.sp-card-img-wrap');
         if (item.custom) {
           if (imgWrap) {
-            imgWrap.innerHTML = `<div style="width:100%;height:100%;background:linear-gradient(135deg,#1db954,#0e5c2b);display:flex;align-items:center;justify-content:center;font-size:2.5rem;color:#fff"><i class="fas ${item.icon || 'fa-star'}"></i></div>`;
+            imgWrap.innerHTML =
+              `<div style="width:100%;height:100%;background:linear-gradient(135deg,#1db954,#0e5c2b);display:flex;align-items:center;justify-content:center;font-size:2.5rem;color:#fff"><i class="fas ${item.icon || 'fa-star'}"></i></div>` +
+              `<span class="sp-card-play"><i class="fas fa-play"></i></span>`;
           }
         } else {
           const img = card.querySelector('.sp-card-img-wrap img');
-          if (img) { img.src = item.artwork || ''; img.alt = item.name; }
+          if (img) {
+            img.src = item.artwork || '';
+            img.alt = item.name;
+            attachImgFallback(img, 'fa-music');
+          }
         }
         const title = card.querySelector('.sp-card-title'); if (title) title.textContent = item.name;
         const desc = card.querySelector('.sp-card-desc');
@@ -1106,6 +1270,7 @@
     State.currentView = 'home';
     State.currentParam = null;
     State._pendingAutoPlay = null;
+    State.currentTracks = [];
 
     const greetingEl = $('#spHomeGreeting');
     if (greetingEl) greetingEl.innerHTML = `${greeting()} <span>🎵</span>`;
@@ -1189,6 +1354,7 @@
 
     if (!query) {
       State.searchCurrentQuery = '';
+      State.currentTracks = [];
       $('#spSearchResults').innerHTML = '';
       $('#spSearchEmpty').hidden = true;
       $('#spSearchSkeleton').hidden = true;
@@ -1320,9 +1486,16 @@
 
       if (album) {
         recordRecentAlbum(album);
-        $('#spAlbumCover').innerHTML = album.artwork
-          ? `<img src="${esc(album.artwork)}" alt="${esc(album.name)}">`
-          : '';
+        const coverEl = $('#spAlbumCover');
+        if (coverEl) {
+          coverEl.innerHTML = album.artwork
+            ? `<img src="${esc(album.artwork)}" alt="${esc(album.name)}">`
+            : '';
+          if (album.artwork) {
+            const img = coverEl.querySelector('img');
+            attachImgFallback(img, 'fa-compact-disc');
+          }
+        }
         $('#spAlbumTitle').textContent = album.name;
         $('#spAlbumMeta').innerHTML =
           `<strong>${esc(album.artist)}</strong>${album.year ? `<span>${album.year}</span>` : ''}<span>${tracks.length} lagu</span>`;
@@ -1345,7 +1518,6 @@
         };
       }
 
-      // Auto-play dari tombol play di card
       if (State._pendingAutoPlay && State._pendingAutoPlay.albumId === albumId) {
         State._pendingAutoPlay = null;
         if (tracks.length) {
@@ -1390,9 +1562,15 @@
       const albums = albumsRes.filter(r => r.wrapperType === 'collection').map(normalizeAlbum).filter(Boolean);
 
       const imgEl = $('#spArtistImage');
-      if (imgEl) imgEl.innerHTML = artist.artwork
-        ? `<img src="${esc(artist.artwork)}" alt="${esc(artist.name)}">`
-        : `<div style="width:100%;height:100%;background:linear-gradient(135deg,#450af5,#c4efd9);display:flex;align-items:center;justify-content:center;font-size:4rem;color:#fff"><i class="fas fa-user"></i></div>`;
+      if (imgEl) {
+        imgEl.innerHTML = artist.artwork
+          ? `<img src="${esc(artist.artwork)}" alt="${esc(artist.name)}">`
+          : `<div style="width:100%;height:100%;background:linear-gradient(135deg,#450af5,#c4efd9);display:flex;align-items:center;justify-content:center;font-size:4rem;color:#fff"><i class="fas fa-user"></i></div>`;
+        if (artist.artwork) {
+          const img = imgEl.querySelector('img');
+          attachImgFallback(img, 'fa-user');
+        }
+      }
       $('#spArtistName').textContent = artist.name;
       $('#spArtistFollowers').innerHTML = `<span>${artist.genre || 'Artist'}</span>`;
 
@@ -1436,10 +1614,8 @@
       let tracks = [];
 
       if (pl.custom) {
-        // Custom: ambil dari pl.tracks (format v5.0 — sudah full object)
         tracks = (pl.tracks || []).filter(t => t && t.id);
       } else {
-        // Preset: search iTunes
         const results = await itunesSearch(pl.query, 'song', 20);
         tracks = results.map(normalizeTrack).filter(Boolean);
       }
@@ -1505,7 +1681,6 @@
         }
       }
 
-      // Auto-play dari card
       if (State._pendingAutoPlay && State._pendingAutoPlay.playlistId === playlistId) {
         State._pendingAutoPlay = null;
         if (tracks.length) {
@@ -1526,6 +1701,8 @@
     State.currentView = 'library';
     State.currentParam = null;
     State._pendingAutoPlay = null;
+    /* Reset currentTracks — library tidak punya tracklist tunggal */
+    State.currentTracks = [];
 
     const tabs = $$('#spLibraryTabs .sp-tab');
     tabs.forEach(t => {
@@ -1555,6 +1732,8 @@
   }
   function renderLibraryLiked() {
     const tracks = State.likedTracks.filter(t => State.likedIds.has(t.id));
+    /* 🐛 FIX #3 — set currentTracks agar context akurat */
+    State.currentTracks = tracks;
     renderTrackList($('#spLibraryLiked'), tracks, $('#spLibraryLikedEmpty'));
   }
 
@@ -1612,12 +1791,25 @@
   /* ═══════════════════════════════════════════════
      VIEW: PROFILE
      ═══════════════════════════════════════════════ */
+  function syncSidebarAvatar() {
+    const avatarSidebar = $('#spUserAvatar');
+    if (!avatarSidebar) return;
+    if (State.profile.avatar) {
+      avatarSidebar.innerHTML = `<img src="${esc(State.profile.avatar)}" alt="">`;
+      const img = avatarSidebar.querySelector('img');
+      if (img) attachImgFallback(img, 'fa-user');
+    } else {
+      avatarSidebar.innerHTML = '<i class="fas fa-user"></i>';
+    }
+  }
+
   function showProfile() {
     showView('profile');
     updateSidebarActive('');
     State.currentView = 'profile';
     State.currentParam = null;
     State._pendingAutoPlay = null;
+    State.currentTracks = [];
 
     const p = State.profile;
 
@@ -1626,6 +1818,10 @@
       avatarEl.innerHTML = p.avatar
         ? `<img src="${esc(p.avatar)}" alt="">`
         : `<i class="fas fa-user"></i>`;
+      if (p.avatar) {
+        const img = avatarEl.querySelector('img');
+        attachImgFallback(img, 'fa-user');
+      }
     }
     $('#spProfileName').textContent = p.name || 'Pengguna';
     $('#spProfileEmail').textContent = p.email || '-';
@@ -1646,6 +1842,8 @@
       if (!activities.length) activities.push('Belum ada aktivitas');
       actEl.innerHTML = activities.map(a => `<div class="sp-profile-activity-item">${a}</div>`).join('');
     }
+
+    syncSidebarAvatar();
 
     const editBtn = $('#spProfileEdit');
     if (editBtn) editBtn.onclick = openEditProfileModal;
@@ -1799,9 +1997,11 @@
     if (!track) return;
 
     switch (action) {
-      case 'play':
-        playTrack(track, State.currentTracks);
+      case 'play': {
+        const ctx = resolveTrackContext(trackId, null);
+        playTrack(track, ctx);
         break;
+      }
       case 'queue':
         State.queue.push(track);
         toast('Ditambah ke Antrian', 'success');
@@ -1846,6 +2046,9 @@
     if (dr && !dr.hidden) renderQueue();
   }
 
+  /* 🐛 FIX #4 (v5.2) — HAPUS addEventListener('click') di row.
+     handleGlobalClick akan handle via context detection
+     (row.closest('#spQueueDrawer') → State.queue). */
   function renderQueue() {
     const body = $('#spQueueBody');
     if (!body) return;
@@ -1870,7 +2073,10 @@
       const row = fillTrackRow(cur, 0);
       if (row) {
         row.style.gridTemplateColumns = '44px 1fr';
-        row.addEventListener('click', () => playTrack(cur, State.queue));
+        ['sp-track-num', 'sp-track-album', 'sp-track-dur', 'sp-track-actions'].forEach(cls => {
+          const el = row.querySelector('.' + cls);
+          if (el) el.style.display = 'none';
+        });
         body.appendChild(row);
       }
     }
@@ -1886,7 +2092,10 @@
         const row = fillTrackRow(t, i);
         if (row) {
           row.style.gridTemplateColumns = '44px 1fr';
-          row.addEventListener('click', () => playTrack(t, State.queue));
+          ['sp-track-num', 'sp-track-album', 'sp-track-dur', 'sp-track-actions'].forEach(cls => {
+            const el = row.querySelector('.' + cls);
+            if (el) el.style.display = 'none';
+          });
           body.appendChild(row);
         }
       });
@@ -1944,15 +2153,58 @@
   }
 
   /* ═══════════════════════════════════════════════
+     CONTEXT RESOLVER (v5.2 — helper bersama)
+     ═══════════════════════════════════════════════ */
+  /* 🐛 FIX #3 (v5.2) — deteksi context akurat:
+     1. Dalam #spQueueDrawer → State.queue
+     2. Dalam .sp-tracklist   → semua .sp-track di dalamnya
+     3. Dalam .sp-card-grid   → semua .sp-card[data-action=play]
+     4. Fallback              → State.currentTracks / [track] */
+  function resolveTrackContext(trackId, sourceEl) {
+    if (sourceEl) {
+      // 1. Queue drawer
+      if (sourceEl.closest('#spQueueDrawer')) {
+        return State.queue.slice();
+      }
+
+      // 2. Track list container
+      const tl = sourceEl.closest('.sp-tracklist');
+      if (tl) {
+        const rows = $$('.sp-track', tl);
+        const ctx = rows
+          .map(r => State.trackCache.get(r.dataset.trackId))
+          .filter(Boolean);
+        if (ctx.length) return ctx;
+      }
+
+      // 3. Card grid
+      const grid = sourceEl.closest('.sp-card-grid');
+      if (grid) {
+        const cards = $$('.sp-card[data-action="play"]', grid);
+        const ctx = cards
+          .map(c => State.trackCache.get(c.dataset.trackId))
+          .filter(Boolean);
+        if (ctx.length) return ctx;
+      }
+    }
+
+    // 4. Fallback
+    if (State.currentTracks.length && State.currentTracks.some(t => t.id === trackId)) {
+      return State.currentTracks.slice();
+    }
+    const track = State.trackCache.get(trackId);
+    return track ? [track] : State.currentTracks.slice();
+  }
+
+  /* ═══════════════════════════════════════════════
      GLOBAL CLICK HANDLER
      ═══════════════════════════════════════════════ */
   function handleGlobalClick(e) {
-    // Close context menu saat klik di luar
-    if (!e.target.closest('.sp-context-menu') && !e.target.closest('.sp-track')) {
+    /* ✨ MINOR #2 (v5.2) — close context menu on any outside click */
+    if (!e.target.closest('.sp-context-menu')) {
       hideContextMenu();
     }
 
-    // Card play button (album/playlist/track) — intercept sebelum data-action
     const cardPlay = e.target.closest('.sp-card-play');
     if (cardPlay) {
       e.stopPropagation();
@@ -1964,7 +2216,10 @@
 
       if (trackId) {
         const track = State.trackCache.get(trackId);
-        if (track) playTrack(track, State.currentTracks);
+        if (track) {
+          const ctx = resolveTrackContext(trackId, card);
+          playTrack(track, ctx);
+        }
         return;
       }
       if (albumId) {
@@ -1980,7 +2235,6 @@
       return;
     }
 
-    // Nav route (data-route)
     const route = e.target.closest('[data-route]');
     if (route) {
       e.preventDefault();
@@ -1991,7 +2245,6 @@
       return;
     }
 
-    // Search chip
     const searchChip = e.target.closest('[data-search]');
     if (searchChip) {
       const q = searchChip.dataset.search;
@@ -2001,7 +2254,6 @@
       return;
     }
 
-    // Action buttons
     const actionEl = e.target.closest('[data-action]');
     if (actionEl) {
       const action = actionEl.dataset.action;
@@ -2011,12 +2263,16 @@
       const playlistId = actionEl.dataset.playlistId || actionEl.closest('[data-playlist-id]')?.dataset.playlistId;
 
       switch (action) {
-        case 'play':
+        case 'play': {
           if (trackId) {
             const track = State.trackCache.get(trackId);
-            if (track) playTrack(track, State.currentTracks);
+            if (track) {
+              const ctx = resolveTrackContext(trackId, actionEl);
+              playTrack(track, ctx);
+            }
           }
           break;
+        }
         case 'like':
           if (trackId) {
             const track = State.trackCache.get(trackId);
@@ -2039,13 +2295,15 @@
       return;
     }
 
-    // Track row click (not on action buttons)
     const row = e.target.closest('.sp-track');
     if (row && !e.target.closest('.sp-track-actions')) {
       const trackId = row.dataset.trackId;
       if (trackId) {
         const track = State.trackCache.get(trackId);
-        if (track) playTrack(track, State.currentTracks);
+        if (track) {
+          const ctx = resolveTrackContext(trackId, row);
+          playTrack(track, ctx);
+        }
       }
       return;
     }
@@ -2083,7 +2341,6 @@
   function bindEvents() {
     document.addEventListener('click', handleGlobalClick);
 
-    // Right-click pada track row → context menu
     document.addEventListener('contextmenu', (e) => {
       const row = e.target.closest('.sp-track');
       if (!row) return;
@@ -2093,7 +2350,6 @@
       showContextMenu(e.clientX, e.clientY, trackId);
     });
 
-    // Player bar
     $('#spPlayPause')?.addEventListener('click', togglePlay);
     $('#spNext')?.addEventListener('click', playNext);
     $('#spPrev')?.addEventListener('click', playPrev);
@@ -2144,7 +2400,6 @@
       if (fs) fs.hidden = true;
     });
 
-    // Topbar
     $('#spBack')?.addEventListener('click', () => history.back());
     $('#spForward')?.addEventListener('click', () => history.forward());
     $('#spMobileMenu')?.addEventListener('click', () => $('#spSidebar')?.classList.toggle('open'));
@@ -2172,7 +2427,6 @@
       location.hash = '#/home';
     });
 
-    // Search filter chips
     $('#spSearchFilters')?.addEventListener('click', (e) => {
       const chip = e.target.closest('[data-filter]');
       if (!chip) return;
@@ -2184,7 +2438,6 @@
       if (State.currentView === 'search') renderSearchFiltered();
     });
 
-    // Clear search history (delegated — tombol dinamis di #spSearchHistory)
     $('#spSearchHistory')?.addEventListener('click', (e) => {
       if (e.target.closest('#spClearHistory')) {
         clearSearchHistory();
@@ -2193,7 +2446,6 @@
       }
     });
 
-    // Library tabs
     $('#spLibraryTabs')?.addEventListener('click', (e) => {
       const tab = e.target.closest('[data-tab]');
       if (!tab) return;
@@ -2204,7 +2456,6 @@
     $('#spCreatePlaylist')?.addEventListener('click', () => openCreatePlaylistModal());
     $('#spUserChip')?.addEventListener('click', () => { location.hash = '#/profile'; });
 
-    // Settings modal
     $('#settingsClose')?.addEventListener('click', () => closeModal('settingsModal'));
     $('#settingsBackdrop')?.addEventListener('click', () => closeModal('settingsModal'));
     $('#settingsLogout')?.addEventListener('click', () => {
@@ -2262,7 +2513,6 @@
       saveSettings();
     });
 
-    // Create playlist modal
     $('#createPlaylistClose')?.addEventListener('click', () => closeModal('createPlaylistModal'));
     $('#createPlaylistBackdrop')?.addEventListener('click', () => closeModal('createPlaylistModal'));
     $('#playlistCreateCancel')?.addEventListener('click', () => closeModal('createPlaylistModal'));
@@ -2283,7 +2533,6 @@
       }
     });
 
-    // Add to playlist modal
     $('#addToPlaylistClose')?.addEventListener('click', () => closeModal('addToPlaylistModal'));
     $('#addToPlaylistBackdrop')?.addEventListener('click', () => closeModal('addToPlaylistModal'));
     $('#addNewPlaylistBtn')?.addEventListener('click', () => {
@@ -2292,7 +2541,6 @@
       openCreatePlaylistModal(pendingTrackId);
     });
 
-    // Edit profile modal
     $('#editProfileClose')?.addEventListener('click', () => closeModal('editProfileModal'));
     $('#editProfileBackdrop')?.addEventListener('click', () => closeModal('editProfileModal'));
     $('#editProfileCancel')?.addEventListener('click', () => closeModal('editProfileModal'));
@@ -2311,6 +2559,7 @@
           LS.set(KEYS.profile, State.profile);
           closeModal('editProfileModal');
           toast('Profil diperbarui', 'success');
+          syncSidebarAvatar();
           if (State.currentView === 'profile') showProfile();
         };
         reader.readAsDataURL(avatarFile);
@@ -2318,11 +2567,11 @@
         LS.set(KEYS.profile, State.profile);
         closeModal('editProfileModal');
         toast('Profil diperbarui', 'success');
+        syncSidebarAvatar();
         if (State.currentView === 'profile') showProfile();
       }
     });
 
-    // Progress & volume drag
     bindRangeInteraction($('#spProgressTrack'), (pct) => {
       const dur = (isFinite(State.audio?.duration) && State.audio.duration > 0) ? State.audio.duration : State.durationSec;
       seekTo(pct * dur);
@@ -2333,7 +2582,6 @@
       setVolume(pct);
     });
 
-    // Keyboard shortcuts
     document.addEventListener('keydown', (e) => {
       const tag = e.target.tagName;
       const inInput = tag === 'INPUT' || tag === 'TEXTAREA' || e.target.isContentEditable;
@@ -2387,7 +2635,6 @@
 
     window.addEventListener('hashchange', navigate);
 
-    // Save listening time periodically
     setInterval(() => {
       if (State.isPlaying && State.playStartTime) {
         State.listenSeconds += (Date.now() - State.playStartTime) / 1000;
@@ -2428,13 +2675,11 @@
 
     const customPlaylists = LS.get(KEYS.customPlaylists, []);
     State.customPlaylists = Array.isArray(customPlaylists) ? customPlaylists : [];
-    // Rehydrate trackCache dari playlist custom (penting untuk persist)
     State.customPlaylists.forEach(pl => {
       if (Array.isArray(pl.tracks)) {
         pl.tracks.forEach(t => { if (t?.id) State.trackCache.set(t.id, t); });
       }
     });
-    // Migrasi format lama
     migrateCustomPlaylists();
 
     const history = LS.get(KEYS.searchHistory, []);
@@ -2460,12 +2705,11 @@
   async function init() {
     if (State.initialized) return;
     State.initialized = true;
-    console.log('🎵 Spotify module v5.0 — initializing...');
+    console.log('🎵 Spotify module v5.2 — initializing...');
 
     loadPersistedState();
     ensureAudio();
 
-    // Hide login-specific UI
     const loginBtn = $('#spLoginBtn');
     if (loginBtn) loginBtn.hidden = true;
     const userTopbar = $('#spUserTopbar');
@@ -2475,6 +2719,8 @@
     if (userName) userName.textContent = State.profile.name || 'Pengguna';
     const userStatus = $('#spUserStatus');
     if (userStatus) userStatus.textContent = State.profile.type === 'Free' ? 'Mode Publik' : State.profile.type;
+
+    syncSidebarAvatar();
 
     renderSidebarPlaylists();
     bindEvents();
@@ -2487,14 +2733,14 @@
     if (!location.hash) location.hash = '#/home';
     await navigate();
 
-    console.log('✅ Spotify module v5.0 ready');
+    console.log('✅ Spotify module v5.2 ready');
   }
 
   /* ═══════════════════════════════════════════════
      PUBLIC API (debug)
      ═══════════════════════════════════════════════ */
   window.SpotifyApp = {
-    version: '5.0-full',
+    version: '5.2-full',
     state: State,
     config: CONFIG,
     play: playTrack,
