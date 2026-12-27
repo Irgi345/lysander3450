@@ -1,42 +1,81 @@
 /* ================================================================
-   IRGXYMODS — SPOTIFY CLONE (spotify.css v4.0)
+   IRGXYMODS — SPOTIFY CLONE (spotify.css v4.2)
    File   : css/spotify.css
    Pasang : <link rel="stylesheet" href="../css/spotify.css">
-   Note   : Semua selector ber-prefix .sp- atau #sp*
-            sehingga tidak bentrok dengan style.css global.
+   Match  : html/spotify.html v4.1 + js/spotify.js v5.2
    ================================================================
-   STRUKTUR FILE
-     1. Variables
-     2. Base & Body
-     3. [hidden] Critical Fix
-     4. App Layout
-     5. Sidebar
-     6. Topbar
-     7. View Container
-     8. Home View
-     9. Search View
-    10. Detail Hero (Album/Artist/Playlist/Liked/Recent)
-    11. Track List
-    12. Card Grid
-    13. Library Tabs
-    14. Profile View
-    15. Player Bar
-    16. Queue Drawer
-    17. Now Playing Fullscreen & Lyrics
-    18. Context Menu
-    19. Modals (Settings, Create Playlist, Add to Playlist, Edit Profile)
-    20. Forms
-    21. Toast
-    22. Skeleton
-    23. Utilities
-    24. Animations
-    25. Responsive
-    26. Accessibility
+   CHANGELOG v4.2 (fix dari v4.1):
+     • FIX #1 (CRITICAL): .sp-progress-track → box-sizing: content-box
+       Wajib untuk trick padding+background-clip. Tanpa ini, jika
+       css/style.css global set *{box-sizing:border-box}, progress
+       fill TIDAK TERLIHAT (height:4px = 0px content).
+     • FIX #2 (CRITICAL): .sp-queue-body .sp-track-album/-dur/-actions
+       di-hide. Track template punya 6 child, queue override 2 kolom —
+       tanpa hide, 4 sel sisa wrap ke baris baru → queue rusak.
+     • FIX #3 (HIGH): .sp-card-artist missing → ditambah. Artist card
+       HTML pakai .sp-card-artist, image wajib bulat + title center.
+     • FIX #4 (MEDIUM): .sp-now-lyrics overflow-x: hidden. Cegah
+       horizontal scrollbar dari .sp-lyrics-line.active scale(1.05).
+     • FIX #5 (LOW): .sp-lyrics-line overflow-wrap: break-word.
+       Lirik panjang tanpa spasi tidak overflow keluar container.
+     • FIX #6 (LOW): .sp-player-bar::before gradient gold → #d4af6a
+       Konsisten dengan palet Dark-Luxury state.
+     • FIX #7 (cosmetic): header match → js/spotify.js v5.2.
+     • Semua selector v4.0/v4.1 dipertahankan → backward compatible.
+
+   CHANGELOG v4.1 (dari v4.0):
+     • Alias lengkap untuk class HTML v4.1:
+         .sp-player-icon     → alias .sp-icon-btn (player bar)
+         .sp-player-controls → alias .sp-controls
+         .sp-progress-row    → alias .sp-progress
+         .sp-volume-wrap     → alias .sp-volume (dgn track di dalam)
+         .sp-like-btn        → style khusus
+         .sp-queue-header    → alias .sp-drawer-header
+         .sp-queue-body      → alias .sp-drawer-body
+         #spQueueCount       → styled (id-based, bukan class)
+         .sp-now-header      → wrapper posisi absolute untuk close btn
+         .sp-now-body        → alias .sp-now-content
+         .sp-now-info-lg     → wrapper title + artist (flex column center)
+         .sp-profile-hero    → alias .sp-profile-header
+         .sp-profile-avatar  → alias .sp-profile-avatar-lg
+         .sp-profile-info    → alias .sp-profile-meta
+         .sp-profile-stats   → alias .sp-profile-stats-grid
+         .sp-modal-content   → alias .sp-modal-panel
+         .sp-modal-close     → tombol X header modal (baru)
+         .sp-modal-header h2 → style h2 dalam header
+         .sp-setting-group   → alias .sp-settings-section
+         .sp-setting-group h3→ style heading (baru)
+         .sp-radio-row       → alias .sp-radio
+         .sp-checkbox-row    → checkbox + span (bukan toggle switch)
+         .sp-slider-row      → alias .sp-eq-band
+         .sp-field           → alias .sp-form-row
+         .sp-track-info      → alias .sp-track-meta (min-width:0)
+         .sp-playlist-picker-icon → alias .sp-playlist-picker-cover
+         .sp-playlist-picker-arrow → chevron kanan (baru)
+         .sp-add-to-playlist-list  → container scrollable (baru)
+     • Player bar mobile: hide .sp-volume-wrap juga
+     • Toast container z-index override khusus .sp-body
+     • .sp-player-icon.active::after (dot indicator)
+     • Semua selector v4.0 dipertahankan → backward compatible
+
+   STRUKTUR FILE:
+     1. Variables            14. Profile View
+     2. Base & Body          15. Player Bar
+     3. [hidden] Fix         16. Queue Drawer
+     4. App Layout           17. Now Playing Fullscreen & Lyrics
+     5. Sidebar              18. Context Menu
+     6. Topbar               19. Modals
+     7. View Container       20. Forms
+     8. Home View            21. Toast
+     9. Search View          22. Skeleton
+    10. Detail Hero          23. Utilities
+    11. Track List           24. Animations
+    12. Card Grid            25. Responsive
+    13. Library Tabs         26. Accessibility
    ================================================================ */
 
 /* ══════════════ 1. VARIABLES ══════════════ */
 :root {
-  /* Colors */
   --sp-green: #1DB954;
   --sp-green-hover: #1ed760;
   --sp-green-active: #169c46;
@@ -60,7 +99,6 @@
   --sp-btn-sec-bg: rgba(255,255,255,0.07);
   --sp-btn-sec-hover: rgba(255,255,255,0.1);
 
-  /* Spacing */
   --sp-space-1: 4px;
   --sp-space-2: 8px;
   --sp-space-3: 12px;
@@ -70,13 +108,11 @@
   --sp-space-7: 28px;
   --sp-space-8: 32px;
 
-  /* Radius */
   --sp-radius-sm: 4px;
   --sp-radius-md: 8px;
   --sp-radius-lg: 12px;
   --sp-radius-full: 9999px;
 
-  /* Font sizes */
   --sp-fs-xs: 11px;
   --sp-fs-sm: 13px;
   --sp-fs-md: 14px;
@@ -85,17 +121,14 @@
   --sp-fs-2xl: 22px;
   --sp-fs-3xl: 28px;
 
-  /* Layout */
   --sp-sidebar-w: 260px;
   --sp-sidebar-w-collapsed: 60px;
   --sp-player-h: 90px;
   --sp-player-h-mobile: 64px;
   --sp-topbar-h: 64px;
 
-  /* Transitions */
   --sp-transition: 0.2s ease;
 
-  /* Z-index */
   --sp-z-dropdown: 100;
   --sp-z-player: 200;
   --sp-z-drawer: 300;
@@ -104,7 +137,6 @@
   --sp-z-toast: 600;
   --sp-z-context: 700;
 
-  /* Shadows */
   --sp-shadow: 0 8px 24px rgba(0,0,0,0.5);
   --sp-shadow-md: 0 4px 12px rgba(0,0,0,0.4);
   --sp-shadow-lg: 0 20px 60px rgba(0,0,0,0.7);
@@ -119,15 +151,19 @@
   overflow-x: hidden;
   min-height: 100vh;
 }
-
 .sp-body::before { display: none; }
 #irgxy-particles { display: none; }
 
-/* Global focus ring for spotify page */
 .sp-body :focus-visible {
   outline: 2px solid var(--sp-green);
   outline-offset: 2px;
   border-radius: var(--sp-radius-sm);
+}
+
+/* v4.1: toast container z-index khusus .sp-body
+   — WAJIB di atas modal (--sp-z-modal: 500) → toast 600 */
+.sp-body .toast-container {
+  z-index: var(--sp-z-toast);
 }
 
 /* ══════════════ 3. [hidden] CRITICAL FIX ══════════════ */
@@ -140,9 +176,12 @@
 .sp-search-skeleton[hidden],
 .sp-empty[hidden],
 .sp-search-clear[hidden],
+.sp-library-panel[hidden],
+.sp-playlist-list[hidden],
 #spLoginBtn[hidden],
 #spUserTopbar[hidden],
-#spViewLoading[hidden] {
+#spViewLoading[hidden],
+#spSearchHistorySection[hidden] {
   display: none !important;
 }
 
@@ -177,7 +216,6 @@
   overflow-y: auto;
   scrollbar-width: thin;
 }
-
 .sp-sidebar-inner::-webkit-scrollbar { width: 8px; }
 .sp-sidebar-inner::-webkit-scrollbar-thumb {
   background: #333;
@@ -217,18 +255,12 @@
 .sp-nav-item.active::before {
   content: '';
   position: absolute;
-  left: 0;
-  top: 8px;
-  bottom: 8px;
+  left: 0; top: 8px; bottom: 8px;
   width: 3px;
   background: var(--sp-green);
   border-radius: 0 2px 2px 0;
 }
-.sp-nav-item i {
-  font-size: 1.15rem;
-  width: 24px;
-  text-align: center;
-}
+.sp-nav-item i { font-size: 1.15rem; width: 24px; text-align: center; }
 
 .sp-icon-badge {
   width: 24px; height: 24px;
@@ -239,14 +271,8 @@
   font-size: 0.75rem;
   flex-shrink: 0;
 }
-.sp-icon-liked {
-  background: linear-gradient(135deg, #450af5, #c4efd9);
-  color: #fff;
-}
-.sp-icon-recent {
-  background: linear-gradient(135deg, #a855f7, #6366f1);
-  color: #fff;
-}
+.sp-icon-liked { background: linear-gradient(135deg, #450af5, #c4efd9); color: #fff; }
+.sp-icon-recent { background: linear-gradient(135deg, #a855f7, #6366f1); color: #fff; }
 
 .sp-playlist-header {
   display: flex;
@@ -303,10 +329,7 @@
   flex-shrink: 0;
   color: #888;
 }
-.sp-playlist-cover img {
-  width: 100%; height: 100%;
-  object-fit: cover;
-}
+.sp-playlist-cover img { width: 100%; height: 100%; object-fit: cover; }
 
 .sp-playlist-name {
   font-weight: 500;
@@ -370,10 +393,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.sp-user-status {
-  font-size: 0.72rem;
-  color: var(--sp-subdued);
-}
+.sp-user-status { font-size: 0.72rem; color: var(--sp-subdued); }
 
 .sp-icon-btn-sm {
   background: none;
@@ -388,10 +408,7 @@
   transition: all var(--sp-transition);
   font-size: 0.85rem;
 }
-.sp-icon-btn-sm:hover {
-  color: #fff;
-  background: var(--sp-hover);
-}
+.sp-icon-btn-sm:hover { color: #fff; background: var(--sp-hover); }
 
 /* ══════════════ 6. TOPBAR ══════════════ */
 .sp-main {
@@ -432,10 +449,7 @@
   font-size: 0.85rem;
   transition: all var(--sp-transition);
 }
-.sp-nav-circle:hover {
-  background: rgba(0,0,0,0.85);
-  transform: scale(1.05);
-}
+.sp-nav-circle:hover { background: rgba(0,0,0,0.85); transform: scale(1.05); }
 .sp-mobile-menu { display: none; }
 
 .sp-topbar-search {
@@ -455,10 +469,7 @@
   background: rgba(255,255,255,0.12);
   border-color: rgba(255,255,255,0.2);
 }
-.sp-topbar-search i {
-  color: var(--sp-subdued);
-  font-size: 0.95rem;
-}
+.sp-topbar-search i { color: var(--sp-subdued); font-size: 0.95rem; }
 .sp-topbar-search input {
   flex: 1;
   background: none;
@@ -520,10 +531,7 @@
   transition: all var(--sp-transition);
   font-family: inherit;
 }
-.sp-btn-outline:hover {
-  transform: scale(1.04);
-  border-color: #fff;
-}
+.sp-btn-outline:hover { transform: scale(1.04); border-color: #fff; }
 
 .sp-btn-primary {
   display: inline-flex;
@@ -540,22 +548,15 @@
   transition: all var(--sp-transition);
   font-family: inherit;
 }
-.sp-btn-primary:hover {
-  background: var(--sp-green-hover);
-  transform: scale(1.04);
-}
+.sp-btn-primary:hover { background: var(--sp-green-hover); transform: scale(1.04); }
 
 .sp-btn-danger {
   border-color: rgba(239, 68, 68, 0.6);
   color: #f87171;
 }
-.sp-btn-danger:hover {
-  background: rgba(239, 68, 68, 0.15);
-  border-color: #ef4444;
-}
+.sp-btn-danger:hover { background: rgba(239, 68, 68, 0.15); border-color: #ef4444; }
 
 .sp-user-topbar { position: relative; }
-
 .sp-user-topbar-btn {
   display: flex;
   align-items: center;
@@ -571,10 +572,7 @@
   font-weight: 600;
   transition: all var(--sp-transition);
 }
-.sp-user-topbar-btn:hover {
-  background: rgba(0,0,0,0.9);
-  transform: scale(1.03);
-}
+.sp-user-topbar-btn:hover { background: rgba(0,0,0,0.9); transform: scale(1.03); }
 .sp-user-topbar-btn img {
   width: 28px; height: 28px;
   border-radius: 50%;
@@ -597,11 +595,7 @@
   transition: all var(--sp-transition);
   z-index: var(--sp-z-dropdown);
 }
-.sp-user-dropdown.open {
-  opacity: 1;
-  visibility: visible;
-  transform: translateY(0);
-}
+.sp-user-dropdown.open { opacity: 1; visibility: visible; transform: translateY(0); }
 .sp-user-dropdown a,
 .sp-user-dropdown button {
   display: flex;
@@ -622,9 +616,7 @@
   transition: background 0.15s;
 }
 .sp-user-dropdown a:hover,
-.sp-user-dropdown button:hover {
-  background: var(--sp-hover);
-}
+.sp-user-dropdown button:hover { background: var(--sp-hover); }
 .sp-user-dropdown hr {
   border: none;
   border-top: 1px solid var(--sp-divider);
@@ -665,9 +657,7 @@
   animation: spSpin 0.9s linear infinite;
 }
 
-.sp-view {
-  animation: spFadeIn 0.25s ease;
-}
+.sp-view { animation: spFadeIn 0.25s ease; }
 
 .sp-view-header {
   display: flex;
@@ -721,10 +711,7 @@
   font-family: inherit;
   transition: color var(--sp-transition);
 }
-.sp-section-more:hover {
-  color: #fff;
-  text-decoration: underline;
-}
+.sp-section-more:hover { color: #fff; text-decoration: underline; }
 
 .sp-quick-grid {
   display: grid;
@@ -745,12 +732,7 @@
   min-height: 72px;
 }
 .sp-quick-tile:hover { background: rgba(255,255,255,0.14); }
-.sp-quick-tile img {
-  width: 72px; height: 72px;
-  object-fit: cover;
-  background: #333;
-  flex-shrink: 0;
-}
+.sp-quick-tile img { width: 72px; height: 72px; object-fit: cover; background: #333; flex-shrink: 0; }
 .sp-quick-tile-icon {
   width: 72px; height: 72px;
   background: linear-gradient(135deg, #450af5, #c4efd9);
@@ -811,19 +793,10 @@
   font-family: inherit;
   transition: all var(--sp-transition);
 }
-.sp-chip:hover {
-  background: rgba(255,255,255,0.15);
-}
-.sp-chip.active {
-  background: var(--sp-green);
-  color: var(--sp-black);
-}
+.sp-chip:hover { background: rgba(255,255,255,0.15); }
+.sp-chip.active { background: var(--sp-green); color: var(--sp-black); }
 
-.sp-chip-row {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--sp-space-2);
-}
+.sp-chip-row { display: flex; flex-wrap: wrap; gap: var(--sp-space-2); }
 
 .sp-search-skeleton {
   display: flex;
@@ -856,11 +829,7 @@
   background: #333;
   flex-shrink: 0;
 }
-.sp-detail-cover img {
-  width: 100%; height: 100%;
-  object-fit: cover;
-  display: block;
-}
+.sp-detail-cover img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .sp-detail-cover.round { border-radius: 50%; }
 
 .sp-detail-cover-grad {
@@ -872,9 +841,7 @@
   font-size: 4rem;
   color: #fff;
 }
-.sp-detail-cover-grad-recent {
-  background: linear-gradient(135deg, #a855f7, #6366f1);
-}
+.sp-detail-cover-grad-recent { background: linear-gradient(135deg, #a855f7, #6366f1); }
 
 .sp-detail-meta { flex: 1; min-width: 0; }
 
@@ -905,11 +872,7 @@
   color: rgba(255,255,255,0.85);
 }
 .sp-detail-sub strong { color: #fff; font-weight: 700; }
-.sp-detail-sub span::before {
-  content: '•';
-  margin: 0 6px;
-  opacity: 0.7;
-}
+.sp-detail-sub span::before { content: '•'; margin: 0 6px; opacity: 0.7; }
 .sp-detail-sub span:first-child::before { display: none; }
 
 .sp-detail-actions {
@@ -933,10 +896,7 @@
   box-shadow: var(--sp-shadow);
   transition: all var(--sp-transition);
 }
-.sp-play-large:hover {
-  background: var(--sp-green-hover);
-  transform: scale(1.05);
-}
+.sp-play-large:hover { background: var(--sp-green-hover); transform: scale(1.05); }
 
 .sp-icon-btn-lg {
   background: none;
@@ -948,10 +908,7 @@
   border-radius: 50%;
   transition: all var(--sp-transition);
 }
-.sp-icon-btn-lg:hover {
-  color: #fff;
-  transform: scale(1.08);
-}
+.sp-icon-btn-lg:hover { color: #fff; transform: scale(1.08); }
 .sp-icon-btn-lg.active { color: var(--sp-green); }
 
 /* ══════════════ 11. TRACK LIST ══════════════ */
@@ -994,13 +951,12 @@
   overflow: hidden;
   background: #333;
 }
-.sp-track-img img {
-  width: 100%; height: 100%;
-  object-fit: cover;
-  display: block;
-}
+.sp-track-img img { width: 100%; height: 100%; object-fit: cover; display: block; }
 
-.sp-track-meta { min-width: 0; }
+/* v4.1: alias .sp-track-meta → .sp-track-info (HTML v4.1 pakai -info) */
+.sp-track-meta,
+.sp-track-info { min-width: 0; }
+
 .sp-track-title {
   color: #fff;
   font-weight: 500;
@@ -1046,10 +1002,7 @@
   font-size: 0.95rem;
   transition: all var(--sp-transition);
 }
-.sp-track-actions button:hover {
-  color: #fff;
-  background: var(--sp-hover);
-}
+.sp-track-actions button:hover { color: #fff; background: var(--sp-hover); }
 .sp-track-actions button.liked { color: var(--sp-green); }
 
 /* ══════════════ 12. CARD GRID ══════════════ */
@@ -1074,11 +1027,9 @@
   display: block;
   width: 100%;
 }
-.sp-card:hover {
-  background: var(--sp-card-hover);
-  transform: scale(1.02);
-}
+.sp-card:hover { background: var(--sp-card-hover); transform: scale(1.02); }
 
+/* B2 fix: .sp-card-img-wrap + .sp-card-play overlay (untuk 5 template) */
 .sp-card-img-wrap {
   position: relative;
   margin-bottom: 14px;
@@ -1088,11 +1039,7 @@
   aspect-ratio: 1/1;
   background: #333;
 }
-.sp-card-img-wrap img {
-  width: 100%; height: 100%;
-  object-fit: cover;
-  display: block;
-}
+.sp-card-img-wrap img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .sp-card-img-wrap.round { border-radius: 50%; }
 
 .sp-card-play {
@@ -1114,14 +1061,8 @@
   transition: all 0.25s ease;
   box-shadow: var(--sp-shadow);
 }
-.sp-card:hover .sp-card-play {
-  opacity: 1;
-  transform: translateY(0);
-}
-.sp-card-play:hover {
-  background: var(--sp-green-hover);
-  transform: scale(1.05);
-}
+.sp-card:hover .sp-card-play { opacity: 1; transform: translateY(0); }
+.sp-card-play:hover { background: var(--sp-green-hover); transform: scale(1.05); }
 
 .sp-card-title {
   font-size: 0.95rem;
@@ -1134,7 +1075,6 @@
   -webkit-line-clamp: 1;
   -webkit-box-orient: vertical;
 }
-
 .sp-card-desc {
   font-size: 0.8rem;
   color: var(--sp-subdued);
@@ -1145,6 +1085,13 @@
   -webkit-box-orient: vertical;
   line-height: 1.4;
 }
+
+/* FIX #3: artist card — HTML artistCardTemplate pakai .sp-card-artist.
+   Image wajib bulat + title center supaya match Spotify look.
+   Tanpa rule ini, artist card render kotak (bukan circular). */
+.sp-card-artist { text-align: center; }
+.sp-card-artist .sp-card-img-wrap { border-radius: 50%; }
+.sp-card-artist .sp-card-title { text-align: center; }
 
 /* ══════════════ 13. LIBRARY TABS ══════════════ */
 .sp-library-tabs {
@@ -1168,28 +1115,24 @@
   transition: all var(--sp-transition);
 }
 .sp-tab:hover { color: #fff; }
-.sp-tab.active {
-  color: #fff;
-  border-bottom-color: var(--sp-green);
-}
+.sp-tab.active { color: #fff; border-bottom-color: var(--sp-green); }
 
-.sp-library-panel {
-  padding-bottom: var(--sp-space-5);
-}
+.sp-library-panel { padding-bottom: var(--sp-space-5); }
 
 /* ══════════════ 14. PROFILE VIEW ══════════════ */
-.sp-profile-view {
-  padding: var(--sp-space-4) 0 var(--sp-space-6);
-}
+.sp-profile-view { padding: var(--sp-space-4) 0 var(--sp-space-6); }
 
-.sp-profile-header {
+.sp-profile-header,
+.sp-profile-hero {
   display: flex;
   gap: var(--sp-space-6);
   align-items: center;
   margin-bottom: var(--sp-space-6);
+  padding-top: var(--sp-space-4);
 }
 
-.sp-profile-avatar-lg {
+.sp-profile-avatar-lg,
+.sp-profile-avatar {
   width: 128px; height: 128px;
   border-radius: 50%;
   background: linear-gradient(135deg, var(--sp-green), #0f6b31);
@@ -1202,12 +1145,12 @@
   overflow: hidden;
   box-shadow: var(--sp-shadow-lg);
 }
-.sp-profile-avatar-lg img {
-  width: 100%; height: 100%;
-  object-fit: cover;
-}
+.sp-profile-avatar-lg img,
+.sp-profile-avatar img { width: 100%; height: 100%; object-fit: cover; }
 
-.sp-profile-meta { flex: 1; min-width: 0; }
+.sp-profile-meta,
+.sp-profile-info { flex: 1; min-width: 0; }
+
 .sp-profile-name {
   font-size: var(--sp-fs-3xl);
   font-weight: 900;
@@ -1231,7 +1174,8 @@
   text-transform: uppercase;
 }
 
-.sp-profile-stats-grid {
+.sp-profile-stats-grid,
+.sp-profile-stats {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
   gap: var(--sp-space-4);
@@ -1265,11 +1209,7 @@
   margin-bottom: var(--sp-space-6);
 }
 
-.sp-profile-activity {
-  display: flex;
-  flex-direction: column;
-  gap: var(--sp-space-2);
-}
+.sp-profile-activity { display: flex; flex-direction: column; gap: var(--sp-space-2); }
 .sp-profile-activity-item {
   padding: var(--sp-space-3) var(--sp-space-4);
   background: var(--sp-surface);
@@ -1293,12 +1233,13 @@
   padding: 0 var(--sp-space-4);
   z-index: var(--sp-z-player);
 }
+/* FIX #6: gold accent konsisten dengan palet Dark-Luxury #d4af6a */
 .sp-player-bar::before {
   content: '';
   position: absolute;
   top: 0; left: 0; right: 0;
   height: 2px;
-  background: linear-gradient(90deg, #C9A96E, #D4B98C, #C9A96E);
+  background: linear-gradient(90deg, #d4af6a, #e8c88a, #d4af6a);
   opacity: 0.5;
 }
 
@@ -1324,10 +1265,7 @@
   transition: transform var(--sp-transition);
 }
 .sp-now-cover:hover { transform: scale(1.05); }
-.sp-now-cover img {
-  width: 100%; height: 100%;
-  object-fit: cover;
-}
+.sp-now-cover img { width: 100%; height: 100%; object-fit: cover; }
 
 .sp-now-meta { flex: 1; min-width: 0; }
 .sp-now-title {
@@ -1354,13 +1292,17 @@
   min-width: 0;
 }
 
-.sp-controls {
+/* v4.1: alias .sp-controls → .sp-player-controls */
+.sp-controls,
+.sp-player-controls {
   display: flex;
   align-items: center;
   gap: var(--sp-space-4);
 }
 
-.sp-icon-btn {
+/* v4.1: alias .sp-icon-btn → .sp-player-icon */
+.sp-icon-btn,
+.sp-player-icon {
   background: none;
   border: none;
   color: var(--sp-subdued);
@@ -1375,12 +1317,12 @@
   width: 32px; height: 32px;
   position: relative;
 }
-.sp-icon-btn:hover {
-  color: #fff;
-  transform: scale(1.08);
-}
-.sp-icon-btn.active { color: var(--sp-green); }
-.sp-icon-btn.active::after {
+.sp-icon-btn:hover,
+.sp-player-icon:hover { color: #fff; transform: scale(1.08); }
+.sp-icon-btn.active,
+.sp-player-icon.active { color: var(--sp-green); }
+.sp-icon-btn.active::after,
+.sp-player-icon.active::after {
   content: '';
   position: absolute;
   bottom: 2px;
@@ -1390,6 +1332,11 @@
   border-radius: 50%;
   background: var(--sp-green);
 }
+
+.sp-like-btn { color: var(--sp-subdued); }
+.sp-like-btn.active,
+.sp-like-btn.liked { color: var(--sp-green); }
+.sp-like-btn:hover { color: #fff; }
 
 .sp-play-btn {
   width: 40px; height: 40px;
@@ -1404,13 +1351,12 @@
   cursor: pointer;
   transition: transform 0.15s, background var(--sp-transition);
 }
-.sp-play-btn:hover {
-  transform: scale(1.06);
-  background: #f0f0f0;
-}
+.sp-play-btn:hover { transform: scale(1.06); background: #f0f0f0; }
 .sp-play-btn i.fa-play { margin-left: 2px; }
 
-.sp-progress {
+/* v4.1: alias .sp-progress → .sp-progress-row */
+.sp-progress,
+.sp-progress-row {
   display: flex;
   align-items: center;
   gap: var(--sp-space-2);
@@ -1426,8 +1372,13 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* FIX #1 (CRITICAL): box-sizing: content-box WAJIB untuk trick
+   padding+background-clip di bawah. Tanpa ini — jika css/style.css
+   global set *{box-sizing:border-box}, maka height:4px pada border-box
+   menyisakan 0px content → progress fill + handle INVISIBLE. */
 .sp-progress-track {
   flex: 1;
+  box-sizing: content-box;
   height: 4px;
   background: rgba(255,255,255,0.15);
   border-radius: 2px;
@@ -1471,10 +1422,17 @@
   gap: var(--sp-space-2);
 }
 
-.sp-volume {
-  width: 93px;
+/* v4.1: alias .sp-volume → .sp-volume-wrap */
+.sp-volume,
+.sp-volume-wrap {
+  width: 140px;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-space-2);
   padding: var(--sp-space-2) 0;
 }
+.sp-volume-wrap .sp-volume-track,
+.sp-volume .sp-volume-track { flex: 1; }
 
 .sp-volume-track {
   height: 4px;
@@ -1483,6 +1441,7 @@
   position: relative;
   cursor: pointer;
   transition: background var(--sp-transition);
+  min-width: 60px;
 }
 .sp-volume-track:hover { background: rgba(255,255,255,0.2); }
 
@@ -1512,14 +1471,17 @@
   box-shadow: -8px 0 24px rgba(0,0,0,0.5);
 }
 
-.sp-drawer-header {
+/* v4.1: alias .sp-drawer-header → .sp-queue-header */
+.sp-drawer-header,
+.sp-queue-header {
   display: flex;
   justify-content: space-between;
   align-items: center;
   padding: var(--sp-space-4) var(--sp-space-5);
   border-bottom: 1px solid var(--sp-divider);
 }
-.sp-drawer-header h3 {
+.sp-drawer-header h3,
+.sp-queue-header h3 {
   font-size: 1rem;
   font-weight: 700;
   color: #fff;
@@ -1529,7 +1491,9 @@
   margin: 0;
 }
 
-.sp-queue-count {
+/* v4.1: id selector untuk #spQueueCount */
+.sp-queue-count,
+#spQueueCount {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1541,15 +1505,20 @@
   border-radius: var(--sp-radius-full);
   font-size: 0.72rem;
   font-weight: 700;
+  margin-left: 6px;
 }
 
-.sp-drawer-body {
+/* v4.1: alias .sp-drawer-body → .sp-queue-body */
+.sp-drawer-body,
+.sp-queue-body {
   flex: 1;
   overflow-y: auto;
   padding: var(--sp-space-3);
 }
-.sp-drawer-body::-webkit-scrollbar { width: 8px; }
-.sp-drawer-body::-webkit-scrollbar-thumb {
+.sp-drawer-body::-webkit-scrollbar,
+.sp-queue-body::-webkit-scrollbar { width: 8px; }
+.sp-drawer-body::-webkit-scrollbar-thumb,
+.sp-queue-body::-webkit-scrollbar-thumb {
   background: #333;
   border-radius: var(--sp-radius-sm);
 }
@@ -1561,12 +1530,47 @@
   font-size: 0.85rem;
 }
 
-.sp-drawer-body .sp-track {
+/* v4.1: queue body row → 2 kolom */
+.sp-drawer-body .sp-track,
+.sp-queue-body .sp-track {
   grid-template-columns: 44px 1fr;
   gap: var(--sp-space-3);
   padding: var(--sp-space-2) var(--sp-space-2);
 }
-.sp-drawer-body .sp-track:hover { background: var(--sp-hover); }
+.sp-drawer-body .sp-track:hover,
+.sp-queue-body .sp-track:hover { background: var(--sp-hover); }
+
+/* FIX #2 (CRITICAL): trackRowTemplate punya 6 child sel:
+   num · img · info · album · dur · actions.
+   Grid override 2 kolom di atas hanya menghitung num+img; 4 sel
+   sisanya (info·album·dur·actions) WAJIB di-hide supaya tidak wrap
+   ke baris baru dan merusak layout queue. Defensif terhadap JS
+   yang mungkin belum hide via inline style. */
+.sp-drawer-body .sp-track-album,
+.sp-drawer-body .sp-track-dur,
+.sp-drawer-body .sp-track-actions,
+.sp-queue-body .sp-track-album,
+.sp-queue-body .sp-track-dur,
+.sp-queue-body .sp-track-actions {
+  display: none;
+}
+/* num tetap tampil (kolom 1), img kolom 2 — info (.sp-track-info)
+   jadi isi utama baris 3? Tidak — info di-nol-kan grid-column-span:
+   info span 1 kolom terakhir supaya title artist tetap kebaca. */
+.sp-drawer-body .sp-track-info,
+.sp-queue-body .sp-track-info {
+  grid-column: 2;
+  grid-row: 1;
+}
+.sp-drawer-body .sp-track-num,
+.sp-queue-body .sp-track-num {
+  display: none; /* queue fokus cover + info, tidak butuh nomor */
+}
+.sp-drawer-body .sp-track-img,
+.sp-queue-body .sp-track-img {
+  grid-column: 1;
+  grid-row: 1;
+}
 
 /* ══════════════ 17. NOW PLAYING FULLSCREEN & LYRICS ══════════════ */
 .sp-now-fullscreen {
@@ -1590,7 +1594,31 @@
   z-index: 0;
 }
 
-.sp-now-content {
+/* v4.1: header wrapper posisi absolute utk tombol close */
+.sp-now-header {
+  position: absolute;
+  top: 0; left: 0; right: 0;
+  padding: var(--sp-space-5);
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+}
+.sp-now-header .sp-icon-btn {
+  width: 44px; height: 44px;
+  background: rgba(0,0,0,0.5);
+  color: #fff;
+  font-size: 1rem;
+  border-radius: 50%;
+}
+.sp-now-header .sp-icon-btn:hover {
+  background: rgba(0,0,0,0.75);
+  transform: none;
+}
+
+/* v4.1: alias .sp-now-content → .sp-now-body */
+.sp-now-content,
+.sp-now-body {
   position: relative;
   z-index: 1;
   flex: 1;
@@ -1602,6 +1630,15 @@
   padding: var(--sp-space-6) var(--sp-space-5);
   text-align: center;
   overflow-y: auto;
+}
+
+.sp-now-info-lg {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--sp-space-1);
+  width: 100%;
+  max-width: 90%;
 }
 
 .sp-now-close {
@@ -1633,10 +1670,7 @@
   overflow: hidden;
   box-shadow: 0 30px 60px rgba(0,0,0,0.6);
 }
-.sp-now-cover-lg img {
-  width: 100%; height: 100%;
-  object-fit: cover;
-}
+.sp-now-cover-lg img { width: 100%; height: 100%; object-fit: cover; }
 
 .sp-now-title-lg {
   font-size: 1.8rem;
@@ -1652,13 +1686,19 @@
   margin: 0;
 }
 
+/* v4.1 + FIX #4: .sp-now-lyrics adalah PARENT scrollable (Bug #1
+   fix v5.1 syncLyrics via container.closest('.sp-now-lyrics')).
+   overflow-x: hidden — cegah horizontal scrollbar dari
+   .sp-lyrics-line.active scale(1.05) yang bleed ke kanan. */
 .sp-now-lyrics {
   margin-top: var(--sp-space-4);
   max-width: 560px;
   width: 100%;
   max-height: 40vh;
   overflow-y: auto;
+  overflow-x: hidden;
   scrollbar-width: thin;
+  position: relative;
 }
 .sp-now-lyrics::-webkit-scrollbar { width: 6px; }
 .sp-now-lyrics::-webkit-scrollbar-thumb {
@@ -1673,12 +1713,15 @@
   padding: var(--sp-space-3) 0;
 }
 
+/* FIX #5: word-wrap — lirik panjang tanpa spasi tidak overflow */
 .sp-lyrics-line {
   font-size: 1rem;
   line-height: 1.6;
   color: rgba(255,255,255,0.45);
   transition: color 0.3s, transform 0.3s, opacity 0.3s;
   padding: var(--sp-space-1) 0;
+  overflow-wrap: break-word;
+  word-wrap: break-word;
 }
 .sp-lyrics-line.active {
   color: #fff;
@@ -1692,6 +1735,13 @@
   color: rgba(255,255,255,0.6);
   font-style: italic;
   margin: 0;
+}
+
+.sp-lyrics-skeleton {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--sp-space-3) 0;
 }
 
 /* ══════════════ 18. CONTEXT MENU ══════════════ */
@@ -1727,9 +1777,7 @@
   transition: background 0.15s;
 }
 .sp-context-menu button:hover,
-.sp-context-menu a:hover {
-  background: var(--sp-hover);
-}
+.sp-context-menu a:hover { background: var(--sp-hover); }
 .sp-context-menu hr {
   border: none;
   border-top: 1px solid var(--sp-divider);
@@ -1756,7 +1804,9 @@
   animation: spFadeIn 0.2s ease;
 }
 
-.sp-modal-panel {
+/* v4.1: alias .sp-modal-panel → .sp-modal-content */
+.sp-modal-panel,
+.sp-modal-content {
   position: relative;
   background: var(--sp-elevated);
   border-radius: var(--sp-radius-lg);
@@ -1777,14 +1827,38 @@
   justify-content: space-between;
   padding: var(--sp-space-4) var(--sp-space-5);
   border-bottom: 1px solid var(--sp-divider);
+  gap: var(--sp-space-3);
 }
 
-.sp-modal-title {
+.sp-modal-title,
+.sp-modal-header h2 {
   font-size: var(--sp-fs-xl);
   font-weight: 800;
   color: #fff;
   margin: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-space-2);
 }
+.sp-modal-title i,
+.sp-modal-header h2 i { color: var(--sp-green); }
+
+/* v4.1: tombol close header modal */
+.sp-modal-close {
+  background: none;
+  border: none;
+  color: var(--sp-subdued);
+  width: 32px; height: 32px;
+  border-radius: 50%;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 1rem;
+  flex-shrink: 0;
+  transition: all var(--sp-transition);
+}
+.sp-modal-close:hover { color: #fff; background: var(--sp-hover); }
 
 .sp-modal-body {
   flex: 1;
@@ -1809,14 +1883,16 @@
   background: rgba(0,0,0,0.15);
 }
 
-/* Settings modal */
-.sp-settings-section {
+/* ─── Settings modal groups ─── */
+.sp-settings-section,
+.sp-setting-group {
   display: flex;
   flex-direction: column;
   gap: var(--sp-space-3);
 }
 
-.sp-settings-heading {
+.sp-settings-heading,
+.sp-setting-group h3 {
   font-size: 0.78rem;
   font-weight: 700;
   color: var(--sp-subdued);
@@ -1825,13 +1901,10 @@
   margin: 0;
 }
 
-.sp-settings-radios {
-  display: flex;
-  flex-direction: column;
-  gap: var(--sp-space-2);
-}
+.sp-settings-radios { display: flex; flex-direction: column; gap: var(--sp-space-2); }
 
-.sp-radio {
+.sp-radio,
+.sp-radio-row {
   display: flex;
   align-items: center;
   gap: var(--sp-space-3);
@@ -1842,14 +1915,34 @@
   font-size: 0.9rem;
   color: #fff;
 }
-.sp-radio:hover { background: var(--sp-hover); }
-.sp-radio input[type="radio"] {
+.sp-radio:hover,
+.sp-radio-row:hover { background: var(--sp-hover); }
+.sp-radio input[type="radio"],
+.sp-radio-row input[type="radio"] {
   accent-color: var(--sp-green);
   width: 16px; height: 16px;
   cursor: pointer;
 }
 
-/* Toggle switch */
+.sp-checkbox-row {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-space-3);
+  padding: var(--sp-space-2) var(--sp-space-3);
+  border-radius: var(--sp-radius-sm);
+  cursor: pointer;
+  transition: background var(--sp-transition);
+  font-size: 0.9rem;
+  color: #fff;
+}
+.sp-checkbox-row:hover { background: var(--sp-hover); }
+.sp-checkbox-row input[type="checkbox"] {
+  accent-color: var(--sp-green);
+  width: 16px; height: 16px;
+  cursor: pointer;
+}
+
+/* Toggle switch (backward compat v4.0) */
 .sp-toggle-row {
   display: flex;
   align-items: center;
@@ -1860,19 +1953,8 @@
   transition: background var(--sp-transition);
 }
 .sp-toggle-row:hover { background: var(--sp-hover); }
-
-.sp-toggle-label {
-  color: #fff;
-  font-size: 0.9rem;
-  font-weight: 500;
-}
-
-.sp-toggle-input {
-  position: absolute;
-  opacity: 0;
-  width: 0; height: 0;
-}
-
+.sp-toggle-label { color: #fff; font-size: 0.9rem; font-weight: 500; }
+.sp-toggle-input { position: absolute; opacity: 0; width: 0; height: 0; }
 .sp-toggle-slider {
   position: relative;
   width: 40px; height: 22px;
@@ -1892,25 +1974,18 @@
   transition: transform var(--sp-transition);
   box-shadow: 0 1px 3px rgba(0,0,0,0.4);
 }
-.sp-toggle-input:checked + .sp-toggle-slider {
-  background: var(--sp-green);
-}
-.sp-toggle-input:checked + .sp-toggle-slider::after {
-  transform: translateX(18px);
-}
+.sp-toggle-input:checked + .sp-toggle-slider { background: var(--sp-green); }
+.sp-toggle-input:checked + .sp-toggle-slider::after { transform: translateX(18px); }
 .sp-toggle-input:focus-visible + .sp-toggle-slider {
   outline: 2px solid var(--sp-green);
   outline-offset: 2px;
 }
 
-/* Equalizer */
-.sp-eq {
-  display: flex;
-  flex-direction: column;
-  gap: var(--sp-space-3);
-}
+/* ─── Equalizer sliders ─── */
+.sp-eq { display: flex; flex-direction: column; gap: var(--sp-space-3); }
 
-.sp-eq-band {
+.sp-eq-band,
+.sp-slider-row {
   display: grid;
   grid-template-columns: 60px 1fr;
   align-items: center;
@@ -1919,7 +1994,8 @@
   color: var(--sp-text-muted);
 }
 
-.sp-eq-band input[type="range"] {
+.sp-eq-band input[type="range"],
+.sp-slider-row input[type="range"] {
   -webkit-appearance: none;
   appearance: none;
   width: 100%;
@@ -1929,7 +2005,8 @@
   outline: none;
   cursor: pointer;
 }
-.sp-eq-band input[type="range"]::-webkit-slider-thumb {
+.sp-eq-band input[type="range"]::-webkit-slider-thumb,
+.sp-slider-row input[type="range"]::-webkit-slider-thumb {
   -webkit-appearance: none;
   appearance: none;
   width: 14px; height: 14px;
@@ -1938,7 +2015,8 @@
   cursor: pointer;
   box-shadow: 0 1px 4px rgba(0,0,0,0.4);
 }
-.sp-eq-band input[type="range"]::-moz-range-thumb {
+.sp-eq-band input[type="range"]::-moz-range-thumb,
+.sp-slider-row input[type="range"]::-moz-range-thumb {
   width: 14px; height: 14px;
   border-radius: 50%;
   background: var(--sp-green);
@@ -1946,11 +2024,15 @@
   border: none;
 }
 
-/* Playlist picker (add to playlist modal) */
-.sp-playlist-picker {
+/* ─── Playlist picker ─── */
+.sp-playlist-picker { display: flex; flex-direction: column; gap: var(--sp-space-1); }
+
+.sp-add-to-playlist-list {
   display: flex;
   flex-direction: column;
   gap: var(--sp-space-1);
+  max-height: 320px;
+  overflow-y: auto;
 }
 
 .sp-playlist-picker-row {
@@ -1971,7 +2053,8 @@
 }
 .sp-playlist-picker-row:hover { background: var(--sp-hover); }
 
-.sp-playlist-picker-cover {
+.sp-playlist-picker-cover,
+.sp-playlist-picker-icon {
   width: 36px; height: 36px;
   border-radius: var(--sp-radius-sm);
   background: linear-gradient(135deg, #333, #555);
@@ -1981,18 +2064,26 @@
   color: #888;
   flex-shrink: 0;
 }
-.sp-playlist-picker-name {
-  font-weight: 500;
+
+.sp-playlist-picker-name { font-weight: 500; flex: 1; }
+
+.sp-playlist-picker-arrow {
+  margin-left: auto;
+  color: var(--sp-text-dim);
+  font-size: 0.75rem;
+  flex-shrink: 0;
 }
 
 /* ══════════════ 20. FORMS ══════════════ */
-.sp-form-row {
+.sp-form-row,
+.sp-field {
   display: flex;
   flex-direction: column;
   gap: var(--sp-space-2);
 }
 
-.sp-form-row label {
+.sp-form-row label,
+.sp-field span {
   font-size: 0.8rem;
   font-weight: 700;
   color: var(--sp-subdued);
@@ -2002,7 +2093,10 @@
 
 .sp-form-row input[type="text"],
 .sp-form-row input[type="email"],
-.sp-form-row textarea {
+.sp-form-row textarea,
+.sp-field input[type="text"],
+.sp-field input[type="email"],
+.sp-field textarea {
   width: 100%;
   padding: var(--sp-space-3) var(--sp-space-4);
   background: rgba(0,0,0,0.3);
@@ -2016,20 +2110,22 @@
 }
 .sp-form-row input[type="text"]:focus,
 .sp-form-row input[type="email"]:focus,
-.sp-form-row textarea:focus {
+.sp-form-row textarea:focus,
+.sp-field input[type="text"]:focus,
+.sp-field input[type="email"]:focus,
+.sp-field textarea:focus {
   border-color: var(--sp-green);
   background: rgba(0,0,0,0.5);
 }
 .sp-form-row input::placeholder,
-.sp-form-row textarea::placeholder {
-  color: var(--sp-text-dim);
-}
-.sp-form-row textarea {
-  resize: vertical;
-  min-height: 70px;
-}
+.sp-form-row textarea::placeholder,
+.sp-field input::placeholder,
+.sp-field textarea::placeholder { color: var(--sp-text-dim); }
+.sp-form-row textarea,
+.sp-field textarea { resize: vertical; min-height: 70px; }
 
-.sp-form-row input[type="file"] {
+.sp-form-row input[type="file"],
+.sp-field input[type="file"] {
   padding: var(--sp-space-2);
   background: rgba(0,0,0,0.3);
   border: 1px dashed var(--sp-border);
@@ -2038,7 +2134,8 @@
   font-size: 0.85rem;
   cursor: pointer;
 }
-.sp-form-row input[type="file"]::file-selector-button {
+.sp-form-row input[type="file"]::file-selector-button,
+.sp-field input[type="file"]::file-selector-button {
   margin-right: var(--sp-space-3);
   padding: var(--sp-space-1) var(--sp-space-3);
   background: var(--sp-green);
@@ -2076,18 +2173,8 @@
   border-radius: var(--sp-radius-sm);
 }
 
-.sp-skeleton-card {
-  width: 100%;
-  aspect-ratio: 1/1.25;
-  border-radius: var(--sp-radius-md);
-}
-
-.sp-skeleton-row {
-  width: 100%;
-  height: 56px;
-  border-radius: var(--sp-radius-sm);
-}
-
+.sp-skeleton-card { width: 100%; aspect-ratio: 1/1.25; border-radius: var(--sp-radius-md); }
+.sp-skeleton-row { width: 100%; height: 56px; border-radius: var(--sp-radius-sm); }
 .sp-skeleton-lyric {
   width: 80%;
   height: 20px;
@@ -2105,68 +2192,41 @@
   text-align: center;
   color: var(--sp-subdued);
 }
-.sp-empty i {
-  font-size: 3rem;
-  color: #444;
-  margin-bottom: var(--sp-space-4);
-}
-.sp-empty h3 {
-  color: #fff;
-  font-size: 1.3rem;
-  margin-bottom: var(--sp-space-2);
-}
-.sp-empty p {
-  font-size: 0.9rem;
-  max-width: 400px;
-  line-height: 1.5;
-  margin-bottom: var(--sp-space-5);
-}
+.sp-empty i { font-size: 3rem; color: #444; margin-bottom: var(--sp-space-4); }
+.sp-empty h3 { color: #fff; font-size: 1.3rem; margin-bottom: var(--sp-space-2); }
+.sp-empty p { font-size: 0.9rem; max-width: 400px; line-height: 1.5; margin-bottom: var(--sp-space-5); }
 
 .sp-hide-sm { /* hidden on mobile, see media queries */ }
 
 /* ══════════════ 24. ANIMATIONS ══════════════ */
-@keyframes spSpin {
-  to { transform: rotate(360deg); }
-}
-
-@keyframes spFadeIn {
-  from { opacity: 0; }
-  to { opacity: 1; }
-}
-
+@keyframes spSpin { to { transform: rotate(360deg); } }
+@keyframes spFadeIn { from { opacity: 0; } to { opacity: 1; } }
 @keyframes spShimmer {
   0% { background-position: 200% 0; }
   100% { background-position: -200% 0; }
 }
-
 @keyframes spSlideInRight {
   from { transform: translateX(100%); }
   to { transform: translateX(0); }
 }
-
 @keyframes spSlideInUp {
   from { transform: translateY(100%); opacity: 0; }
   to { transform: translateY(0); opacity: 1; }
 }
-
 @keyframes spModalSlideUp {
   from { transform: translateY(16px); opacity: 0; }
   to { transform: translateY(0); opacity: 1; }
 }
-
 @keyframes spContextMenuIn {
   from { transform: scale(0.95); opacity: 0; }
   to { transform: scale(1); opacity: 1; }
 }
-
 @keyframes spToastIn {
   from { transform: translateY(-12px); opacity: 0; }
   to { transform: translateY(0); opacity: 1; }
 }
 
 /* ══════════════ 25. RESPONSIVE ══════════════ */
-
-/* Tablet — collapse sidebar */
 @media (max-width: 1024px) {
   :root { --sp-sidebar-w: 200px; }
   .sp-app { grid-template-columns: 200px 1fr; }
@@ -2174,7 +2234,6 @@
   .sp-detail-cover { width: 180px; height: 180px; }
 }
 
-/* Mobile — sidebar off-canvas */
 @media (max-width: 768px) {
   .sp-app {
     grid-template-columns: 1fr;
@@ -2209,7 +2268,10 @@
   }
   .sp-player-center { display: none; }
   .sp-player-right { grid-column: 2; }
-  .sp-volume { display: none; }
+
+  /* v4.1: hide both .sp-volume AND .sp-volume-wrap */
+  .sp-volume,
+  .sp-volume-wrap { display: none; }
   .sp-now-cover { width: 44px; height: 44px; }
 
   .sp-topbar-search { max-width: none; }
@@ -2231,6 +2293,12 @@
   .sp-track-album,
   .sp-track-dur { display: none; }
 
+  /* Queue mobile: hide num kolom biar info lega */
+  .sp-drawer-body .sp-track,
+  .sp-queue-body .sp-track {
+    grid-template-columns: 44px 1fr;
+  }
+
   .sp-grid {
     grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
     gap: var(--sp-space-3);
@@ -2238,21 +2306,20 @@
   .sp-quick-grid { grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); }
   .sp-view-container { padding: 0 var(--sp-space-3) 40px; }
 
-  .sp-profile-header {
+  .sp-profile-header,
+  .sp-profile-hero {
     flex-direction: column;
     text-align: center;
   }
-  .sp-profile-avatar-lg {
-    width: 96px; height: 96px;
-    font-size: 2.4rem;
-  }
+  .sp-profile-avatar-lg,
+  .sp-profile-avatar { width: 96px; height: 96px; font-size: 2.4rem; }
 
-  .sp-modal-panel { max-width: 100%; }
+  .sp-modal-panel,
+  .sp-modal-content { max-width: 100%; }
   .sp-now-cover-lg { width: 60vw; height: 60vw; }
   .sp-now-title-lg { font-size: 1.4rem; }
 }
 
-/* Small mobile */
 @media (max-width: 480px) {
   .sp-detail-title { font-size: 1.4rem; }
   .sp-hero-greeting { font-size: 1.4rem; }
@@ -2263,10 +2330,13 @@
   .sp-now-fullscreen .sp-now-title-lg { font-size: 1.4rem; }
   .sp-grid { grid-template-columns: 1fr 1fr; }
   .sp-queue-drawer { width: 100%; }
-  .sp-profile-stats-grid { grid-template-columns: 1fr 1fr; }
+  .sp-profile-stats-grid,
+  .sp-profile-stats { grid-template-columns: 1fr 1fr; }
   .sp-modal { padding: var(--sp-space-2); }
-  .sp-modal-panel { max-height: 92vh; }
-  .sp-eq-band { grid-template-columns: 50px 1fr; }
+  .sp-modal-panel,
+  .sp-modal-content { max-height: 92vh; }
+  .sp-eq-band,
+  .sp-slider-row { grid-template-columns: 50px 1fr; }
 }
 
 /* ══════════════ 26. ACCESSIBILITY ══════════════ */
@@ -2281,4 +2351,4 @@
   }
 }
 
-/* ══════════════ END OF FILE ══════════════ */
+/* ══════════════ END OF FILE (v4.2) ══════════════ */
