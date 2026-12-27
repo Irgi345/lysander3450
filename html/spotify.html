@@ -97,7 +97,7 @@
 
       <div class="sp-playlist-header">
         <span>Playlist</span>
-        <button class="sp-icon-btn-sm" id="spCreatePlaylist" title="Buat playlist baru">
+        <button class="sp-icon-btn-sm" id="spCreatePlaylist" type="button" title="Buat playlist baru" aria-label="Buat playlist baru">
           <i class="fas fa-plus"></i>
         </button>
       </div>
@@ -115,7 +115,7 @@
             <div class="sp-user-name" id="spUserName">Mode Publik</div>
             <div class="sp-user-status" id="spUserStatus">Tanpa API Key • Preview 30s</div>
           </div>
-          <button class="sp-icon-btn-sm" id="spUserMenuBtn" aria-label="Info mode">
+          <button class="sp-icon-btn-sm" id="spUserMenuBtn" type="button" aria-label="Info mode">
             <i class="fas fa-info-circle"></i>
           </button>
         </div>
@@ -129,39 +129,387 @@
     <!-- TOP BAR -->
     <div class="sp-topbar">
       <div class="sp-topbar-left">
-        <button class="sp-nav-circle" id="spBack" aria-label="Kembali"><i class="fas fa-chevron-left"></i></button>
-        <button class="sp-nav-circle" id="spForward" aria-label="Maju"><i class="fas fa-chevron-right"></i></button>
-        <button class="sp-nav-circle sp-mobile-menu" id="spMobileMenu" aria-label="Menu"><i class="fas fa-bars"></i></button>
+        <button class="sp-nav-circle" id="spBack" type="button" aria-label="Kembali"><i class="fas fa-chevron-left"></i></button>
+        <button class="sp-nav-circle" id="spForward" type="button" aria-label="Maju"><i class="fas fa-chevron-right"></i></button>
+        <button class="sp-nav-circle sp-mobile-menu" id="spMobileMenu" type="button" aria-label="Menu"><i class="fas fa-bars"></i></button>
       </div>
 
       <div class="sp-topbar-search" id="spTopbarSearch">
         <i class="fas fa-search"></i>
-        <input type="search" id="spSearchInput" placeholder="Cari lagu, artist, album..." autocomplete="off" spellcheck="false" />
-        <button class="sp-search-clear" id="spSearchClear" hidden aria-label="Hapus pencarian"><i class="fas fa-times"></i></button>
+        <input type="search" id="spSearchInput" placeholder="Cari lagu, artist, album..." autocomplete="off" spellcheck="false" aria-label="Cari lagu, artist, album" />
+        <button class="sp-search-clear" id="spSearchClear" type="button" hidden aria-label="Hapus pencarian"><i class="fas fa-times"></i></button>
       </div>
 
       <div class="sp-topbar-right">
         <span class="sp-public-badge" title="Streaming preview publik tanpa login"><i class="fas fa-bolt"></i> Publik • 30s</span>
-        <button class="sp-btn-outline" id="spLoginBtn" hidden>
+        <button class="sp-btn-outline" id="spLoginBtn" type="button" hidden>
           <i class="fab fa-spotify"></i> Login Spotify
         </button>
         <div class="sp-user-topbar" id="spUserTopbar" hidden>
-          <button class="sp-user-topbar-btn" id="spUserTopbarBtn">
+          <button class="sp-user-topbar-btn" id="spUserTopbarBtn" type="button">
             <img id="spTopbarAvatar" src="" alt="" />
             <span id="spTopbarName">User</span>
             <i class="fas fa-chevron-down"></i>
           </button>
           <div class="sp-user-dropdown" id="spUserDropdown">
-            <a href="#/library"><i class="fas fa-book"></i> Koleksi</a>
+            <a href="#/profile" data-route="profile"><i class="fas fa-user"></i> Profil</a>
+            <a href="#/library" data-route="library"><i class="fas fa-book"></i> Koleksi</a>
             <hr />
-            <button id="spLogoutBtn"><i class="fas fa-sign-out-alt"></i> Keluar</button>
+            <button id="spLogoutBtn" type="button"><i class="fas fa-sign-out-alt"></i> Keluar</button>
           </div>
         </div>
       </div>
     </div>
 
     <!-- VIEW CONTAINER -->
-    <div class="sp-view-container" id="spViewContainer"></div>
+    <div class="sp-view-container" id="spViewContainer">
+
+      <!-- === HOME VIEW === -->
+      <section class="sp-view" id="spViewHome" data-view="home" hidden>
+        <div class="sp-hero-greeting" id="spHomeGreeting"></div>
+        <div class="sp-quick-grid" id="spQuickTiles"></div>
+
+        <section class="sp-section">
+          <div class="sp-section-head">
+            <h2 class="sp-section-title">Baru Diputar</h2>
+          </div>
+          <div class="sp-grid sp-card-grid" id="spHomeRecent"></div>
+        </section>
+
+        <section class="sp-section">
+          <div class="sp-section-head">
+            <h2 class="sp-section-title">Rekomendasi untukmu</h2>
+          </div>
+          <div class="sp-grid sp-card-grid" id="spHomeRecommended"></div>
+        </section>
+
+        <section class="sp-section">
+          <div class="sp-section-head">
+            <h2 class="sp-section-title">Top Mix</h2>
+          </div>
+          <div class="sp-grid sp-card-grid" id="spHomeTopMix"></div>
+        </section>
+
+        <div class="sp-empty" id="spHomeEmpty" hidden>
+          <i class="fas fa-music"></i>
+          <h3>Belum ada data</h3>
+          <p>Pastikan backend aktif, lalu refresh halaman.</p>
+        </div>
+      </section>
+
+      <!-- === SEARCH VIEW === -->
+      <section class="sp-view" id="spViewSearch" data-view="search" hidden>
+        <div class="sp-view-header">
+          <h2 class="sp-view-title">Cari</h2>
+          <button class="sp-icon-btn" id="spSearchCloseBtn" type="button" aria-label="Tutup pencarian dan kembali ke beranda" data-action="close-search">
+            <i class="fas fa-times"></i>
+          </button>
+        </div>
+
+        <div class="sp-search-filters" id="spSearchFilters" role="tablist" aria-label="Filter hasil pencarian">
+          <button type="button" class="sp-chip active" data-filter="all" role="tab" aria-selected="true">Semua</button>
+          <button type="button" class="sp-chip" data-filter="track" role="tab" aria-selected="false">Lagu</button>
+          <button type="button" class="sp-chip" data-filter="album" role="tab" aria-selected="false">Album</button>
+          <button type="button" class="sp-chip" data-filter="artist" role="tab" aria-selected="false">Artis</button>
+          <button type="button" class="sp-chip" data-filter="playlist" role="tab" aria-selected="false">Playlist</button>
+        </div>
+
+        <div class="sp-search-skeleton" id="spSearchSkeleton" hidden>
+          <div class="sp-skeleton sp-skeleton-row"></div>
+          <div class="sp-skeleton sp-skeleton-row"></div>
+          <div class="sp-skeleton sp-skeleton-row"></div>
+          <div class="sp-skeleton sp-skeleton-row"></div>
+        </div>
+
+        <div class="sp-search-results" id="spSearchResults"></div>
+
+        <div class="sp-empty" id="spSearchEmpty" hidden>
+          <i class="fas fa-search"></i>
+          <h3>Tidak ada hasil</h3>
+          <p>Coba kata kunci lain atau periksa ejaan.</p>
+        </div>
+
+        <div class="sp-section" id="spSearchHistorySection">
+          <div class="sp-section-head">
+            <h2 class="sp-section-title">Pencarian Terakhir</h2>
+          </div>
+          <div class="sp-chip-row" id="spSearchHistory"></div>
+        </div>
+      </section>
+
+      <!-- === ALBUM DETAIL VIEW === -->
+      <section class="sp-view" id="spViewAlbum" data-view="album" hidden>
+        <div class="sp-view-header">
+          <button class="sp-icon-btn" id="spAlbumBack" type="button" aria-label="Kembali" data-action="back">
+            <i class="fas fa-arrow-left"></i>
+          </button>
+        </div>
+
+        <div class="sp-detail-head" id="spAlbumHero">
+          <div class="sp-detail-cover" id="spAlbumCover"></div>
+          <div class="sp-detail-meta">
+            <div class="sp-detail-type">Album</div>
+            <h1 class="sp-detail-title" id="spAlbumTitle">—</h1>
+            <div class="sp-detail-sub" id="spAlbumMeta"></div>
+          </div>
+        </div>
+
+        <div class="sp-detail-actions">
+          <button class="sp-play-large" id="spAlbumPlayAll" type="button" data-action="play-album" aria-label="Putar semua lagu">
+            <i class="fas fa-play"></i>
+          </button>
+          <button class="sp-icon-btn-lg" id="spAlbumShuffle" type="button" data-action="shuffle" aria-label="Acak">
+            <i class="fas fa-random"></i>
+          </button>
+        </div>
+
+        <div class="sp-tracklist" id="spAlbumTracks"></div>
+      </section>
+
+      <!-- === ARTIST DETAIL VIEW === -->
+      <section class="sp-view" id="spViewArtist" data-view="artist" hidden>
+        <div class="sp-view-header">
+          <button class="sp-icon-btn" id="spArtistBack" type="button" aria-label="Kembali" data-action="back">
+            <i class="fas fa-arrow-left"></i>
+          </button>
+        </div>
+
+        <div class="sp-detail-head" id="spArtistHero">
+          <div class="sp-detail-cover round" id="spArtistImage"></div>
+          <div class="sp-detail-meta">
+            <div class="sp-detail-type">Artis</div>
+            <h1 class="sp-detail-title" id="spArtistName">—</h1>
+            <div class="sp-detail-sub" id="spArtistFollowers"></div>
+          </div>
+        </div>
+
+        <section class="sp-section">
+          <div class="sp-section-head">
+            <h2 class="sp-section-title">Populer</h2>
+          </div>
+          <div class="sp-tracklist" id="spArtistTracks"></div>
+        </section>
+
+        <section class="sp-section">
+          <div class="sp-section-head">
+            <h2 class="sp-section-title">Album &amp; Single</h2>
+          </div>
+          <div class="sp-grid sp-card-grid" id="spArtistAlbums"></div>
+        </section>
+
+        <section class="sp-section">
+          <div class="sp-section-head">
+            <h2 class="sp-section-title">Artis Terkait</h2>
+          </div>
+          <div class="sp-grid sp-card-grid" id="spArtistRelated"></div>
+        </section>
+      </section>
+
+      <!-- === PLAYLIST DETAIL VIEW === -->
+      <section class="sp-view" id="spViewPlaylist" data-view="playlist" hidden>
+        <div class="sp-view-header">
+          <button class="sp-icon-btn" id="spPlaylistBack" type="button" aria-label="Kembali" data-action="back">
+            <i class="fas fa-arrow-left"></i>
+          </button>
+        </div>
+
+        <div class="sp-detail-head" id="spPlaylistHero">
+          <div class="sp-detail-cover" id="spPlaylistCover"></div>
+          <div class="sp-detail-meta">
+            <div class="sp-detail-type">Playlist</div>
+            <h1 class="sp-detail-title" id="spPlaylistTitle">—</h1>
+            <div class="sp-detail-sub" id="spPlaylistDesc"></div>
+            <div class="sp-detail-sub" id="spPlaylistMeta"></div>
+          </div>
+        </div>
+
+        <div class="sp-detail-actions">
+          <button class="sp-play-large" id="spPlaylistPlay" type="button" data-action="play-playlist" aria-label="Putar playlist">
+            <i class="fas fa-play"></i>
+          </button>
+          <button class="sp-icon-btn-lg" id="spPlaylistShuffle" type="button" data-action="shuffle" aria-label="Acak">
+            <i class="fas fa-random"></i>
+          </button>
+          <button class="sp-icon-btn-lg" id="spPlaylistEdit" type="button" data-action="edit-playlist" aria-label="Edit playlist">
+            <i class="fas fa-pen"></i>
+          </button>
+          <button class="sp-icon-btn-lg" id="spPlaylistDelete" type="button" data-action="delete-playlist" aria-label="Hapus playlist">
+            <i class="fas fa-trash"></i>
+          </button>
+        </div>
+
+        <div class="sp-tracklist" id="spPlaylistTracks"></div>
+      </section>
+
+      <!-- === LIBRARY / KOLEKSI VIEW === -->
+      <section class="sp-view" id="spViewLibrary" data-view="library" hidden>
+        <div class="sp-view-header">
+          <h2 class="sp-view-title">Koleksi Saya</h2>
+        </div>
+
+        <div class="sp-library-tabs" id="spLibraryTabs" role="tablist" aria-label="Kategori koleksi">
+          <button type="button" class="sp-tab active" data-tab="playlist" role="tab" aria-selected="true">Playlist</button>
+          <button type="button" class="sp-tab" data-tab="album" role="tab" aria-selected="false">Album</button>
+          <button type="button" class="sp-tab" data-tab="artist" role="tab" aria-selected="false">Artis</button>
+          <button type="button" class="sp-tab" data-tab="liked" role="tab" aria-selected="false">Lagu Disukai</button>
+        </div>
+
+        <div class="sp-library-panel" id="spLibraryPanelPlaylist" data-tab="playlist">
+          <div class="sp-grid sp-card-grid" id="spLibraryPlaylists"></div>
+          <div class="sp-empty" id="spLibraryPlaylistsEmpty" hidden>
+            <i class="fas fa-music"></i>
+            <h3>Belum ada playlist</h3>
+            <p>Buat playlist pertamamu.</p>
+          </div>
+        </div>
+
+        <div class="sp-library-panel" id="spLibraryPanelAlbum" data-tab="album" hidden>
+          <div class="sp-grid sp-card-grid" id="spLibraryAlbums"></div>
+          <div class="sp-empty" id="spLibraryAlbumsEmpty" hidden>
+            <i class="fas fa-compact-disc"></i>
+            <h3>Belum ada album</h3>
+          </div>
+        </div>
+
+        <div class="sp-library-panel" id="spLibraryPanelArtist" data-tab="artist" hidden>
+          <div class="sp-grid sp-card-grid" id="spLibraryArtists"></div>
+          <div class="sp-empty" id="spLibraryArtistsEmpty" hidden>
+            <i class="fas fa-user"></i>
+            <h3>Belum ada artis</h3>
+          </div>
+        </div>
+
+        <div class="sp-library-panel" id="spLibraryPanelLiked" data-tab="liked" hidden>
+          <div class="sp-tracklist" id="spLibraryLiked"></div>
+          <div class="sp-empty" id="spLibraryLikedEmpty" hidden>
+            <i class="fas fa-heart"></i>
+            <h3>Belum ada lagu disukai</h3>
+          </div>
+        </div>
+      </section>
+
+      <!-- === LIKED SONGS VIEW === -->
+      <section class="sp-view" id="spViewLiked" data-view="liked" hidden>
+        <div class="sp-detail-head" id="spLikedHero">
+          <div class="sp-detail-cover">
+            <div class="sp-detail-cover-grad">
+              <i class="fas fa-heart"></i>
+            </div>
+          </div>
+          <div class="sp-detail-meta">
+            <div class="sp-detail-type">Playlist</div>
+            <h1 class="sp-detail-title">Lagu Disukai</h1>
+            <div class="sp-detail-sub">
+              <strong>IRGXYMODS</strong>
+              <span id="spLikedCount">0 lagu</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="sp-detail-actions">
+          <button class="sp-play-large" id="spLikedPlayAll" type="button" data-action="play-liked" aria-label="Putar semua lagu disukai">
+            <i class="fas fa-play"></i>
+          </button>
+          <button class="sp-icon-btn-lg" id="spLikedShuffle" type="button" data-action="shuffle" aria-label="Acak">
+            <i class="fas fa-random"></i>
+          </button>
+        </div>
+
+        <div class="sp-tracklist" id="spLikedTracks"></div>
+
+        <div class="sp-empty" id="spLikedEmpty" hidden>
+          <i class="fas fa-heart"></i>
+          <h3>Belum ada lagu disukai</h3>
+          <p>Tekan ikon hati pada pemutar atau daftar lagu untuk menyimpan.</p>
+        </div>
+      </section>
+
+      <!-- === RECENT VIEW === -->
+      <section class="sp-view" id="spViewRecent" data-view="recent" hidden>
+        <div class="sp-detail-head" id="spRecentHero">
+          <div class="sp-detail-cover">
+            <div class="sp-detail-cover-grad sp-detail-cover-grad-recent">
+              <i class="fas fa-history"></i>
+            </div>
+          </div>
+          <div class="sp-detail-meta">
+            <div class="sp-detail-type">Riwayat Lokal</div>
+            <h1 class="sp-detail-title">Terakhir Diputar</h1>
+            <div class="sp-detail-sub">
+              <span id="spRecentCount">0 lagu</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="sp-detail-actions">
+          <button class="sp-play-large" id="spRecentPlayAll" type="button" data-action="play-recent" aria-label="Putar riwayat">
+            <i class="fas fa-play"></i>
+          </button>
+        </div>
+
+        <div class="sp-tracklist" id="spRecentTracks"></div>
+
+        <div class="sp-empty" id="spRecentEmpty" hidden>
+          <i class="fas fa-history"></i>
+          <h3>Belum ada riwayat</h3>
+          <p>Lagu yang Anda putar akan muncul di sini.</p>
+        </div>
+      </section>
+
+      <!-- === PROFILE VIEW === -->
+      <section class="sp-view" id="spViewProfile" data-view="profile" hidden>
+        <div class="sp-view-header">
+          <button class="sp-icon-btn" id="spProfileBack" type="button" aria-label="Kembali" data-action="back">
+            <i class="fas fa-arrow-left"></i>
+          </button>
+        </div>
+
+        <div class="sp-profile-view" id="spProfileView">
+          <div class="sp-profile-header">
+            <div class="sp-profile-avatar-lg" id="spProfileAvatar">
+              <i class="fas fa-user"></i>
+            </div>
+            <div class="sp-profile-meta">
+              <h1 class="sp-profile-name" id="spProfileName">Pengguna</h1>
+              <p class="sp-profile-email" id="spProfileEmail">—</p>
+              <span class="sp-profile-type" id="spProfileType">Free</span>
+            </div>
+          </div>
+
+          <div class="sp-profile-stats-grid" id="spProfileStats">
+            <div class="sp-profile-stat">
+              <div class="sp-profile-stat-value" id="spProfileStatLikes">0</div>
+              <div class="sp-profile-stat-label">Lagu Disukai</div>
+            </div>
+            <div class="sp-profile-stat">
+              <div class="sp-profile-stat-value" id="spProfileStatPlaylists">0</div>
+              <div class="sp-profile-stat-label">Playlist</div>
+            </div>
+            <div class="sp-profile-stat">
+              <div class="sp-profile-stat-value" id="spProfileStatHours">0</div>
+              <div class="sp-profile-stat-label">Jam Mendengar</div>
+            </div>
+          </div>
+
+          <div class="sp-profile-actions">
+            <button class="sp-btn-primary" id="spProfileEdit" type="button" data-action="edit-profile">
+              <i class="fas fa-edit"></i> Edit Profil
+            </button>
+            <button class="sp-btn-outline" id="spProfileLogout" type="button" data-action="logout">
+              <i class="fas fa-sign-out-alt"></i> Logout
+            </button>
+          </div>
+
+          <div class="sp-section">
+            <div class="sp-section-head">
+              <h2 class="sp-section-title">Aktivitas Terbaru</h2>
+            </div>
+            <div class="sp-profile-activity" id="spProfileActivity"></div>
+          </div>
+        </div>
+      </section>
+
+    </div>
 
     <!-- LOADING OVERLAY -->
     <div class="sp-view-loading" id="spViewLoading" hidden>
@@ -178,18 +526,28 @@
       <div class="sp-now-title" id="spNowTitle">Tidak ada lagu</div>
       <div class="sp-now-artist" id="spNowArtist">—</div>
     </div>
-    <button class="sp-icon-btn" id="spLikeBtn" aria-label="Sukai"><i class="far fa-heart"></i></button>
+    <button class="sp-icon-btn" id="spLikeBtn" type="button" aria-label="Sukai" data-action="like">
+      <i class="far fa-heart"></i>
+    </button>
   </div>
 
   <div class="sp-player-center">
     <div class="sp-controls">
-      <button class="sp-icon-btn" id="spShuffle" aria-label="Acak"><i class="fas fa-random"></i></button>
-      <button class="sp-icon-btn" id="spPrev" aria-label="Sebelumnya"><i class="fas fa-step-backward"></i></button>
-      <button class="sp-play-btn" id="spPlayPause" aria-label="Putar">
+      <button class="sp-icon-btn" id="spShuffle" type="button" aria-label="Acak" data-action="shuffle">
+        <i class="fas fa-random"></i>
+      </button>
+      <button class="sp-icon-btn" id="spPrev" type="button" aria-label="Sebelumnya" data-action="prev">
+        <i class="fas fa-step-backward"></i>
+      </button>
+      <button class="sp-play-btn" id="spPlayPause" type="button" aria-label="Putar" data-action="toggle-play">
         <i class="fas fa-play" id="spPlayIcon"></i>
       </button>
-      <button class="sp-icon-btn" id="spNext" aria-label="Selanjutnya"><i class="fas fa-step-forward"></i></button>
-      <button class="sp-icon-btn" id="spRepeat" aria-label="Ulangi"><i class="fas fa-redo"></i></button>
+      <button class="sp-icon-btn" id="spNext" type="button" aria-label="Selanjutnya" data-action="next">
+        <i class="fas fa-step-forward"></i>
+      </button>
+      <button class="sp-icon-btn" id="spRepeat" type="button" aria-label="Ulangi" data-action="repeat">
+        <i class="fas fa-redo"></i>
+      </button>
     </div>
     <div class="sp-progress">
       <span class="sp-time" id="spTimeCur">0:00</span>
@@ -202,15 +560,26 @@
   </div>
 
   <div class="sp-player-right">
-    <button class="sp-icon-btn sp-hide-sm" id="spQueueBtn" aria-label="Antrian"><i class="fas fa-list"></i></button>
-    <button class="sp-icon-btn sp-hide-sm" id="spDeviceBtn" aria-label="Info pemutar"><i class="fas fa-tv"></i></button>
-    <button class="sp-icon-btn" id="spVolumeBtn" aria-label="Bisukan"><i class="fas fa-volume-up"></i></button>
+    <button class="sp-icon-btn sp-hide-sm" id="spQueueBtn" type="button" aria-label="Antrian" data-action="toggle-queue">
+      <i class="fas fa-list"></i>
+    </button>
+    <button class="sp-icon-btn sp-hide-sm" id="spLyricsBtn" type="button" aria-label="Tampilkan lirik" data-action="toggle-lyrics">
+      <i class="fas fa-microphone"></i>
+    </button>
+    <button class="sp-icon-btn sp-hide-sm" id="spDeviceBtn" type="button" aria-label="Info pemutar" data-action="device-info">
+      <i class="fas fa-tv"></i>
+    </button>
+    <button class="sp-icon-btn" id="spVolumeBtn" type="button" aria-label="Bisukan" data-action="toggle-mute">
+      <i class="fas fa-volume-up"></i>
+    </button>
     <div class="sp-volume">
       <div class="sp-volume-track" id="spVolumeTrack">
         <div class="sp-volume-fill" id="spVolumeFill"></div>
       </div>
     </div>
-    <button class="sp-icon-btn sp-hide-sm" id="spFullscreen" aria-label="Layar penuh"><i class="fas fa-expand"></i></button>
+    <button class="sp-icon-btn sp-hide-sm" id="spFullscreen" type="button" aria-label="Layar penuh" data-action="toggle-fullscreen">
+      <i class="fas fa-expand"></i>
+    </button>
   </div>
 </div>
 
@@ -220,8 +589,8 @@
 <!-- QUEUE DRAWER -->
 <aside class="sp-queue-drawer" id="spQueueDrawer" hidden>
   <div class="sp-drawer-header">
-    <h3><i class="fas fa-list"></i> Antrian</h3>
-    <button class="sp-icon-btn-sm" id="spQueueClose" aria-label="Tutup antrian"><i class="fas fa-times"></i></button>
+    <h3><i class="fas fa-list"></i> Antrian <span class="sp-queue-count" id="spQueueCount">0</span></h3>
+    <button class="sp-icon-btn-sm" id="spQueueClose" type="button" aria-label="Tutup antrian"><i class="fas fa-times"></i></button>
   </div>
   <div class="sp-drawer-body" id="spQueueBody">
     <div class="sp-drawer-empty">Antrian kosong</div>
@@ -230,13 +599,17 @@
 
 <!-- NOW PLAYING FULLSCREEN -->
 <section class="sp-now-fullscreen" id="spNowFullscreen" hidden>
-  <button class="sp-now-close" id="spNowClose" aria-label="Tutup tampilan penuh"><i class="fas fa-chevron-down"></i></button>
+  <button class="sp-now-close" id="spNowClose" type="button" aria-label="Tutup tampilan penuh"><i class="fas fa-chevron-down"></i></button>
   <div class="sp-now-bg" id="spNowBg"></div>
   <div class="sp-now-content">
     <div class="sp-now-cover-lg" id="spNowCoverLg"><i class="fas fa-music"></i></div>
     <h2 class="sp-now-title-lg" id="spNowTitleLg">—</h2>
     <p class="sp-now-artist-lg" id="spNowArtistLg">—</p>
-    <div class="sp-now-lyrics" id="spNowLyrics">Mode Publik Aktif — Preview 30 detik tanpa login</div>
+    <div class="sp-now-lyrics" id="spNowLyrics">
+      <div class="sp-lyrics-lines" id="spLyricsLines">
+        <p class="sp-lyrics-fallback">Pilih lagu untuk melihat lirik</p>
+      </div>
+    </div>
   </div>
 </section>
 
@@ -299,10 +672,180 @@
         </div>
       </div>
       <div class="profile-actions">
-        <button class="profile-action-btn edit-profile"><i class="fas fa-edit"></i><span>Edit Profil</span></button>
-        <button class="profile-action-btn upgrade-premium"><i class="fas fa-crown"></i><span>Upgrade Premium</span></button>
-        <button class="profile-action-btn logout"><i class="fas fa-sign-out-alt"></i><span>Keluar</span></button>
+        <button class="profile-action-btn edit-profile" type="button" data-action="edit-profile"><i class="fas fa-edit"></i><span>Edit Profil</span></button>
+        <button class="profile-action-btn upgrade-premium" type="button"><i class="fas fa-crown"></i><span>Upgrade Premium</span></button>
+        <button class="profile-action-btn logout" type="button" data-action="logout"><i class="fas fa-sign-out-alt"></i><span>Keluar</span></button>
       </div>
+    </div>
+  </div>
+</div>
+
+<!-- === SETTINGS MODAL === -->
+<div id="settingsModal" class="sp-modal" hidden>
+  <div class="sp-modal-backdrop" id="settingsBackdrop" data-action="close-settings"></div>
+  <div class="sp-modal-panel" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
+    <div class="sp-modal-header">
+      <h2 class="sp-modal-title" id="settingsTitle">Pengaturan</h2>
+      <button class="sp-icon-btn-sm" id="settingsClose" type="button" aria-label="Tutup pengaturan">
+        <i class="fas fa-times"></i>
+      </button>
+    </div>
+    <div class="sp-modal-body">
+
+      <section class="sp-settings-section">
+        <h3 class="sp-settings-heading">Kualitas Audio</h3>
+        <div class="sp-settings-radios" id="setQualityGroup" role="radiogroup" aria-label="Kualitas audio">
+          <label class="sp-radio">
+            <input type="radio" name="setQuality" value="low" id="setQualityLow" />
+            <span>Low</span>
+          </label>
+          <label class="sp-radio">
+            <input type="radio" name="setQuality" value="normal" id="setQualityNormal" />
+            <span>Normal</span>
+          </label>
+          <label class="sp-radio">
+            <input type="radio" name="setQuality" value="high" id="setQualityHigh" />
+            <span>High</span>
+          </label>
+          <label class="sp-radio">
+            <input type="radio" name="setQuality" value="veryhigh" id="setQualityVeryHigh" />
+            <span>Very High</span>
+          </label>
+        </div>
+      </section>
+
+      <section class="sp-settings-section">
+        <h3 class="sp-settings-heading">Pemutaran</h3>
+
+        <label class="sp-toggle-row">
+          <span class="sp-toggle-label">Crossfade</span>
+          <input type="checkbox" id="setCrossfade" class="sp-toggle-input" />
+          <span class="sp-toggle-slider"></span>
+        </label>
+
+        <label class="sp-toggle-row">
+          <span class="sp-toggle-label">Gapless playback</span>
+          <input type="checkbox" id="setGapless" class="sp-toggle-input" />
+          <span class="sp-toggle-slider"></span>
+        </label>
+
+        <label class="sp-toggle-row">
+          <span class="sp-toggle-label">Autoplay</span>
+          <input type="checkbox" id="setAutoplay" class="sp-toggle-input" />
+          <span class="sp-toggle-slider"></span>
+        </label>
+
+        <label class="sp-toggle-row">
+          <span class="sp-toggle-label">Notifikasi</span>
+          <input type="checkbox" id="setNotif" class="sp-toggle-input" />
+          <span class="sp-toggle-slider"></span>
+        </label>
+      </section>
+
+      <section class="sp-settings-section">
+        <h3 class="sp-settings-heading">Equalizer</h3>
+        <div class="sp-eq">
+          <label class="sp-eq-band">
+            <span>Bass</span>
+            <input type="range" min="0" max="100" value="50" id="eqBass" aria-label="Bass" />
+          </label>
+          <label class="sp-eq-band">
+            <span>Mid</span>
+            <input type="range" min="0" max="100" value="50" id="eqMid" aria-label="Mid" />
+          </label>
+          <label class="sp-eq-band">
+            <span>Treble</span>
+            <input type="range" min="0" max="100" value="50" id="eqTreble" aria-label="Treble" />
+          </label>
+        </div>
+      </section>
+
+      <section class="sp-settings-section">
+        <h3 class="sp-settings-heading">Akun</h3>
+        <button class="sp-btn-outline sp-btn-danger" id="settingsLogout" type="button" data-action="logout">
+          <i class="fas fa-sign-out-alt"></i> Logout
+        </button>
+      </section>
+
+    </div>
+  </div>
+</div>
+
+<!-- === CREATE PLAYLIST MODAL === -->
+<div id="createPlaylistModal" class="sp-modal" hidden>
+  <div class="sp-modal-backdrop" id="createPlaylistBackdrop" data-action="close-create-playlist"></div>
+  <div class="sp-modal-panel" role="dialog" aria-modal="true" aria-labelledby="createPlaylistTitle">
+    <div class="sp-modal-header">
+      <h2 class="sp-modal-title" id="createPlaylistTitle">Buat Playlist Baru</h2>
+      <button class="sp-icon-btn-sm" id="createPlaylistClose" type="button" aria-label="Tutup">
+        <i class="fas fa-times"></i>
+      </button>
+    </div>
+    <div class="sp-modal-body">
+      <div class="sp-form-row">
+        <label for="playlistNameInput">Nama Playlist</label>
+        <input type="text" id="playlistNameInput" placeholder="Contoh: Lagu Galau" maxlength="100" />
+      </div>
+      <div class="sp-form-row">
+        <label for="playlistDescInput">Deskripsi (opsional)</label>
+        <textarea id="playlistDescInput" rows="3" placeholder="Deskripsi singkat playlist..." maxlength="300"></textarea>
+      </div>
+    </div>
+    <div class="sp-modal-footer">
+      <button class="sp-btn-outline" id="playlistCreateCancel" type="button">Batal</button>
+      <button class="sp-btn-primary" id="playlistCreateConfirm" type="button">Buat</button>
+    </div>
+  </div>
+</div>
+
+<!-- === ADD TO PLAYLIST MODAL === -->
+<div id="addToPlaylistModal" class="sp-modal" hidden>
+  <div class="sp-modal-backdrop" id="addToPlaylistBackdrop" data-action="close-add-to-playlist"></div>
+  <div class="sp-modal-panel" role="dialog" aria-modal="true" aria-labelledby="addToPlaylistTitle">
+    <div class="sp-modal-header">
+      <h2 class="sp-modal-title" id="addToPlaylistTitle">Tambah ke Playlist</h2>
+      <button class="sp-icon-btn-sm" id="addToPlaylistClose" type="button" aria-label="Tutup">
+        <i class="fas fa-times"></i>
+      </button>
+    </div>
+    <div class="sp-modal-body">
+      <div class="sp-playlist-picker" id="addToPlaylistList"></div>
+    </div>
+    <div class="sp-modal-footer">
+      <button class="sp-btn-primary" id="addNewPlaylistBtn" type="button">
+        <i class="fas fa-plus"></i> Buat Playlist Baru
+      </button>
+    </div>
+  </div>
+</div>
+
+<!-- === EDIT PROFILE MODAL === -->
+<div id="editProfileModal" class="sp-modal" hidden>
+  <div class="sp-modal-backdrop" id="editProfileBackdrop" data-action="close-edit-profile"></div>
+  <div class="sp-modal-panel" role="dialog" aria-modal="true" aria-labelledby="editProfileTitle">
+    <div class="sp-modal-header">
+      <h2 class="sp-modal-title" id="editProfileTitle">Edit Profil</h2>
+      <button class="sp-icon-btn-sm" id="editProfileClose" type="button" aria-label="Tutup">
+        <i class="fas fa-times"></i>
+      </button>
+    </div>
+    <div class="sp-modal-body">
+      <div class="sp-form-row">
+        <label for="editNameInput">Nama</label>
+        <input type="text" id="editNameInput" placeholder="Nama kamu" maxlength="80" />
+      </div>
+      <div class="sp-form-row">
+        <label for="editEmailInput">Email</label>
+        <input type="email" id="editEmailInput" placeholder="email@contoh.com" maxlength="120" />
+      </div>
+      <div class="sp-form-row">
+        <label for="editAvatarInput">Foto Profil</label>
+        <input type="file" id="editAvatarInput" accept="image/*" />
+      </div>
+    </div>
+    <div class="sp-modal-footer">
+      <button class="sp-btn-outline" id="editProfileCancel" type="button">Batal</button>
+      <button class="sp-btn-primary" id="editProfileSave" type="button">Simpan</button>
     </div>
   </div>
 </div>
@@ -319,6 +862,123 @@
     <a href="https://policies.google.com/faq?hl=id" class="footer-link" target="_blank">FAQ</a>
   </div>
 </footer>
+
+<!-- ══════════════ TEMPLATES (untuk clone oleh JS) ══════════════ -->
+
+<!-- Toast -->
+<template id="toastTemplate">
+  <div class="sp-toast" role="status">
+    <i class="fas fa-check-circle"></i>
+    <span class="sp-toast-msg"></span>
+  </div>
+</template>
+
+<!-- Queue item -->
+<template id="queueItemTemplate">
+  <div class="sp-track" data-track-id="">
+    <div class="sp-track-img">
+      <img src="" alt="" loading="lazy" />
+    </div>
+    <div class="sp-track-meta">
+      <div class="sp-track-title"></div>
+      <div class="sp-track-artist"></div>
+    </div>
+  </div>
+</template>
+
+<!-- Track grid card -->
+<template id="trackCardTemplate">
+  <button class="sp-card" type="button" data-track-id="" data-action="play">
+    <div class="sp-card-img-wrap">
+      <img src="" alt="" loading="lazy" />
+      <span class="sp-card-play"><i class="fas fa-play"></i></span>
+    </div>
+    <div class="sp-card-title"></div>
+    <div class="sp-card-desc"></div>
+  </button>
+</template>
+
+<!-- Track row (list) -->
+<template id="trackRowTemplate">
+  <div class="sp-track" data-track-id="" data-album-id="" data-artist-id="">
+    <div class="sp-track-num">
+      <span class="sp-track-num-text"></span>
+      <i class="fas fa-play sp-track-play-icon"></i>
+    </div>
+    <div class="sp-track-img">
+      <img src="" alt="" loading="lazy" />
+    </div>
+    <div class="sp-track-meta">
+      <div class="sp-track-title"></div>
+      <div class="sp-track-artist"></div>
+    </div>
+    <div class="sp-track-album"></div>
+    <div class="sp-track-dur"></div>
+    <div class="sp-track-actions">
+      <button type="button" data-action="like" aria-label="Sukai lagu">
+        <i class="far fa-heart"></i>
+      </button>
+    </div>
+  </div>
+</template>
+
+<!-- Album card -->
+<template id="albumCardTemplate">
+  <button class="sp-card" type="button" data-album-id="" data-action="open-album">
+    <div class="sp-card-img-wrap">
+      <img src="" alt="" loading="lazy" />
+      <span class="sp-card-play"><i class="fas fa-play"></i></span>
+    </div>
+    <div class="sp-card-title"></div>
+    <div class="sp-card-desc"></div>
+  </button>
+</template>
+
+<!-- Playlist card -->
+<template id="playlistCardTemplate">
+  <button class="sp-card" type="button" data-playlist-id="" data-action="open-playlist">
+    <div class="sp-card-img-wrap">
+      <img src="" alt="" loading="lazy" />
+      <span class="sp-card-play"><i class="fas fa-play"></i></span>
+    </div>
+    <div class="sp-card-title"></div>
+    <div class="sp-card-desc"></div>
+  </button>
+</template>
+
+<!-- Artist card -->
+<template id="artistCardTemplate">
+  <button class="sp-card" type="button" data-artist-id="" data-action="open-artist">
+    <div class="sp-card-img-wrap round">
+      <img src="" alt="" loading="lazy" />
+    </div>
+    <div class="sp-card-title"></div>
+    <div class="sp-card-desc">Artis</div>
+  </button>
+</template>
+
+<!-- Skeleton placeholders -->
+<template id="skeletonCardTemplate">
+  <div class="sp-skeleton sp-skeleton-card"></div>
+</template>
+
+<template id="skeletonRowTemplate">
+  <div class="sp-skeleton sp-skeleton-row"></div>
+</template>
+
+<template id="skeletonLyricTemplate">
+  <div class="sp-skeleton sp-skeleton-lyric"></div>
+</template>
+
+<!-- Playlist picker row (add to playlist) -->
+<template id="playlistPickerRowTemplate">
+  <button class="sp-playlist-picker-row" type="button" data-playlist-id="">
+    <span class="sp-playlist-picker-cover">
+      <i class="fas fa-music"></i>
+    </span>
+    <span class="sp-playlist-picker-name"></span>
+  </button>
+</template>
 
 <script src="https://unpkg.com/aos@2.3.1/dist/aos.js"></script>
 <script src="../js/main.js"></script>
