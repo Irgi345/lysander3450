@@ -1,91 +1,68 @@
 /* ================================================================
-   IRGXYMODS — MAIN API ROUTER (v3.1-spotify-safe)
+   IRGXYMODS — MAIN API ROUTER (v3.2-spotify-v6.2)
    Path  : app/api/route.js
    Mount : server.js → app.use('/api', require('./app/api/route'))
 
    ────────────────────────────────────────────────────────────────
-   CHANGELOG v3.1 (dari v2.3-safe yang user kirim)
+   ALIGHT MOTION (kontrak STRICT — VERBATIM v2.3):
+     6 require langsung + 6 router.use — TIDAK DISENTUH.
+     GET  /api/status        → { status, timestamp }
+     GET  /api/stats         → { success, total, today, timestamp }
+     POST /api/send-link     → { success, email, message }
+     POST /api/verify-link   → { success, message, data{...} }
+     POST /api/auto          → { success, message, data{...}, log[...], durationMs }
+     GET  /api/email/generate→ { success, email, username, domain, source }
+
    ────────────────────────────────────────────────────────────────
-   ⚠ ALIGHT MOTION — VERBATIM v2.3 — TIDAK DISENTUH / DIUBAH / DIHAPUS:
-       6 sub-router di-require LANGSUNG di top-level + router.use
-       di urutan PERSIS sama:
-         status → send-link → verify-link → stats → email → auto
-       Kontrak lama dipertahankan: kalau salah satu AM require throw,
-       module crash total (fail-fast by design "AM fitur inti").
-       Alasan: v2.3 sudah TERBUKTI "tidak error" saat deploy. Blok
-       ini DILINDUNGI — perubahan hanya boleh ADDITIVE di luar blok
-       (mis. tracking MOUNT_STATUS setelah semua require sukses).
+   SPOTIFY (audio full song — VISIONOS Tier 0 + yt-dlp Tier 1, v6.2):
+     GET  /api/youtube/health             → { success, version, ytdlp, visitor, ... }
+     GET  /api/youtube/diag?id=VIDEO_ID   → { success, verdict, resolved{...} }
+     GET  /api/youtube/search?q=&limit=   → { success, query, count, items[...] }
+     GET  /api/youtube/stream?q=          → { success, videoId, title, audioUrl, ... }
+     GET  /api/youtube/audio?id=VIDEO_ID  → stream audio (Range 206)
+     GET  /api/youtube/lyrics?q=          → { success, query, lyrics:{...} }
 
-   ✅ SPOTIFY — DIPERBAIKI agar 100% resilient:
-       • mountOptional jadi 3-tier defensive:
-           Tier 1: require.resolve() — file ADA?
-                   Tidak → 503 ERR_SUBROUTER_UNAVAILABLE
-           Tier 2: require() — load modul
-                   throw → 503 ERR_SUBROUTER_LOAD_FAILED (graceful)
-                   [v2.3 throw → berisiko crash server; v3.1 tidak]
-           Tier 3: validate export — typeof function?
-                   Tidak → 503 ERR_SUBROUTER_INVALID
-       • Field `detail` berisi error asli (bukan disembunyikan)
-       • Prefix tetap `/youtube` — disjoint dari 6 AM prefix
+   ────────────────────────────────────────────────────────────────
+   META:
+     GET  /api/health   → status ringkas (versi, mount, uptime)
+     GET  /api/_diag    → diagnostics lengkap (Node, env, mount)
+     GET  /api          → info endpoint & daftar endpoint
 
-   ✅ NEW: MOUNT_STATUS tracking (additive, tidak ubah mount):
-       • alightMotion: 6 entry (di-set setelah blok require sukses)
-       • spotify: hasil return mountOptional + error detail
-
-   ✅ NEW: GET /api/_diag — diagnostic lengkap
-   ✅ NEW: GET /api/health — quick health (200/503)
-   ✅ NEW: X-API-Version header global
-   ✅ NEW: Cache-Control: no-store untuk /api (uptimeSec dinamis)
-   ✅ NEW: catch-all 404 JSON untuk /api/* + res.headersSent guard
-   ✅ NEW: /api endpoint listing include diag + health
-   ✅ NEW: env expose YTDLP_* flags di /_diag (debug v5.1)
-
-   ANTI-COLLISION VERIFIED:
-     AM prefix      : /status /send-link /verify-link /stats /email /auto
-     Spotify prefix : /youtube
-     → 6 AM prefix disjoint dari /youtube
-     → AM gagal = crash total (by design v2.3, protected block)
-     → Spotify gagal = 503 per-prefix (tidak crash AM / server)
+   ────────────────────────────────────────────────────────────────
+   CHANGELOG v3.2-spotify-v6.2
+   ────────────────────────────────────────────────────────────────
+   🔧 mountOptional 3-tier defensive (Spotify-only):
+      Tier 1 — require OK + mod adalah Router → mount normal
+      Tier 2 — require OK + mod BUKAN Router → 503 fallback
+      Tier 3 — require GAGAL (MODULE_NOT_FOUND, syntax error,
+               dep hilang, dll.) → 503 fallback
+      Efek: syntax error di youtube/route.js TIDAK lagi
+      merambat ke AM. AM sudah terpasang langsung di atas,
+      tidak pernah melewati mountOptional.
+   ✨ MOUNT_STATUS — tracking hasil mountOptional untuk
+      /api/health dan /api/_diag.
+   ✨ X-API-Version header — dipasang SETELAH AM mounts
+      sehingga response AM tidak berubah (pure additive).
+      Berlaku untuk /api/youtube/*, /api/health, /api/_diag,
+      /api, dan catch-all 404.
+   ✨ /api/health — status ringkas.
+   ✨ /api/_diag — diagnostics lengkap (versi, Node, mount, env).
+   ✨ catch-all 404 JSON — untuk /api/* di luar AM dan /youtube.
+   🔧 /api info endpoint — tambah spotifyVersion, routeVersion,
+      dan endpoint /diag di daftar Spotify.
+   ────────────────────────────────────────────────────────────────
+   KONTRAK AM TIDAK BERUBAH: 6 require + 6 router.use verbatim,
+   version field di /api info tetap '2.3'.
    ================================================================ */
 'use strict';
 
 const express = require('express');
 const router = express.Router();
 
-/* ══════════════ CONSTANTS ══════════════ */
-const API_VERSION = '3.1-spotify-safe';
-
-/* ══════════════ MOUNT STATUS ══════════════ */
-const MOUNT_STATUS = {
-  version: API_VERSION,
-  startedAt: new Date().toISOString(),
-  startedAtMs: Date.now(),
-  alightMotion: {},
-  spotify: null,
-  criticalErrors: []
-};
-
-/* ══════════════ X-API-Version header global ══════════════ */
-router.use((req, res, next) => {
-  res.setHeader('X-API-Version', API_VERSION);
-  req.apiVersion = API_VERSION;
-  next();
-});
-
-/* ══════════════════════════════════════════════════════════════
-   ALIGHT MOTION — VERBATIM v2.3 — JANGAN DIUBAH / DIHAPUS / DISENTUH
-   ══════════════════════════════════════════════════════════════
-   Kontrak STRICT v2.3:
-     • 6 sub-router di-require LANGSUNG di top-level
-     • Urutan mount: status → send-link → verify-link → stats → email → auto
-     • Kalau salah satu file AM missing / error saat require → throw
-       → module load fail → server crash (by design, "AM fitur inti")
-     • Prefix tidak boleh diubah
-
-   Kode di bawah ini VERBATIM dari v2.3 yang sudah TERBUKTI "tidak
-   error" saat deploy. Perubahan hanya boleh ADDITIVE di luar blok
-   ini (mis. tracking MOUNT_STATUS setelah semua require sukses).
-   ══════════════════════════════════════════════════════════════ */
+/* ────────────────────────────────────────────────
+   ALIGHT MOTION — mount WAJIB, VERBATIM v2.3
+   JANGAN UBAH URUTAN, PREFIX, ATAU NAMA MODUL.
+   ──────────────────────────────────────────────── */
 const statusRoute     = require('./status/route');
 const sendLinkRoute   = require('./send-link/route');
 const verifyLinkRoute = require('./verify-link/route');
@@ -99,174 +76,132 @@ router.use('/verify-link', verifyLinkRoute);
 router.use('/stats',       statsRoute);
 router.use('/email',       emailRoute);
 router.use('/auto',        autoRoute);
-/* ══════════════ END ALIGHT MOTION BLOCK (VERBATIM v2.3) ══════════════ */
 
-/* Track AM mounted (additive — hanya jalan kalau semua require di atas sukses) */
-MOUNT_STATUS.alightMotion = {
-  status:        { mounted: true, prefix: '/status',      path: './status/route'      },
-  'send-link':   { mounted: true, prefix: '/send-link',   path: './send-link/route'   },
-  'verify-link': { mounted: true, prefix: '/verify-link', path: './verify-link/route' },
-  stats:         { mounted: true, prefix: '/stats',       path: './stats/route'       },
-  email:         { mounted: true, prefix: '/email',       path: './email/route'       },
-  auto:          { mounted: true, prefix: '/auto',        path: './auto/route'        }
+/* ────────────────────────────────────────────────
+   VERSIONS — diagnostic
+   ──────────────────────────────────────────────── */
+const AM_VERSION            = '2.3';
+const SPOTIFY_LIB_VERSION   = '6.2';
+const ROUTE_VERSION         = '3.2-spotify-v6.2';
+
+/* ────────────────────────────────────────────────
+   MOUNT_STATUS — tracking mountOptional
+   ──────────────────────────────────────────────── */
+const MOUNT_STATUS = {
+  youtube: {
+    mounted:    false,
+    prefix:     '/youtube',
+    modulePath: './youtube/route',
+    error:      null,
+    triedAt:    null
+  }
 };
 
-/* ══════════════════════════════════════════════════════════════
-   mountOptional — untuk fitur opsional (Spotify)
-   3-tier defensive:
-     Tier 1: require.resolve() — file ADA?
-             Tidak → 503 ERR_SUBROUTER_UNAVAILABLE (graceful)
-     Tier 2: require() — load modul
-             throw → 503 ERR_SUBROUTER_LOAD_FAILED (graceful)
-     Tier 3: validate export — function Router?
-             Tidak → 503 ERR_SUBROUTER_INVALID (graceful)
+/* ────────────────────────────────────────────────
+   mountOptional — 3-tier defensive (Spotify-only)
+   ────────────────────────────────────────────────
+   JANGAN dipakai untuk mount AM — AM dipasang langsung
+   dengan router.use() verbatim di atas.
 
-   Return: { mounted, prefix, path, durationMs, error?, errorCode? }
+   Tier 1: require OK + mod adalah Router function  → mount
+   Tier 2: require OK + mod BUKAN Router function   → 503 fallback
+   Tier 3: require GAGAL (alasan apa pun)           → 503 fallback
 
-   PERBEDAAN dari v2.3:
-     v2.3 : throw pada load error (syntax/transitive missing) →
-            berisiko crash server kalau youtube/route.js rusak
-     v3.1 : semua kegagalan jadi 503 graceful → Spotify gagal
-            TIDAK PERNAH meng-crash AM / server
-   ══════════════════════════════════════════════════════════════ */
-function mountOptional(prefix, modulePath, label) {
-  const t0 = Date.now();
-  const durationMs = () => Date.now() - t0;
-  const prefixFallback = (code, message, hint, detail) => {
+   Efek: kegagalan sub-router Spotify TIDAK pernah
+   merambat ke AM. Sebelumnya `throw err` untuk
+   non-MODULE_NOT_FOUND-self error akan membuat
+   require('./app/api/route') melempar → AM ikut mati.
+   ──────────────────────────────────────────────── */
+function mountOptional(prefix, modulePath, statusKey) {
+  const status = statusKey && MOUNT_STATUS[statusKey] ? MOUNT_STATUS[statusKey] : null;
+  if (status) status.triedAt = new Date().toISOString();
+
+  const mountFallback = (message, detail) => {
+    if (status) {
+      status.mounted = false;
+      status.error   = detail || message;
+    }
     router.use(prefix, (req, res) => {
-      if (res.headersSent) return;
-      const body = {
+      res.status(503).json({
         success: false,
-        code,
+        code:    'ERR_SUBROUTER_UNAVAILABLE',
         message,
-        method: req.method,
-        path: req.originalUrl,
-        version: API_VERSION
-      };
-      if (hint) body.hint = hint;
-      if (detail) body.detail = detail;
-      res.status(503).json(body);
+        detail:  process.env.NODE_ENV === 'production' ? undefined : detail,
+        path:    req.originalUrl
+      });
     });
   };
 
-  /* ── Tier 1: resolve ── */
-  try {
-    require.resolve(modulePath);
-  } catch (resolveErr) {
-    const errCode = (resolveErr && resolveErr.code) || 'UNKNOWN';
-    const errMsg = (resolveErr && resolveErr.message) || String(resolveErr);
-
-    if (errCode === 'MODULE_NOT_FOUND') {
-      console.warn(`[API] ⚠ ${label} tidak ditemukan: ${modulePath}`);
-      prefixFallback(
-        'ERR_SUBROUTER_UNAVAILABLE',
-        `Sub-router ${prefix} belum tersedia di deployment ini`,
-        `Pastikan file app/api/${modulePath.replace(/^\.\//, '')}.js ada dan ter-deploy dengan benar.`,
-        errMsg
-      );
-      return { mounted: false, prefix, path: modulePath, error: errMsg, errorCode: errCode, durationMs: durationMs() };
-    }
-
-    console.error(`[API] ✗ Resolve error ${label} (${modulePath}):`, errMsg);
-    prefixFallback(
-      'ERR_SUBROUTER_UNAVAILABLE',
-      `Sub-router ${prefix} gagal di-resolve`,
-      'Periksa file system permission deployment.',
-      errMsg
-    );
-    return { mounted: false, prefix, path: modulePath, error: errMsg, errorCode: errCode, durationMs: durationMs() };
-  }
-
-  /* ── Tier 2 & 3: load + validate ── */
   try {
     const mod = require(modulePath);
 
+    /* Tier 2: bukan Router */
     if (!mod || typeof mod !== 'function') {
-      const errMsg = `${modulePath} tidak mengekspor Express Router (typeof: ${typeof mod})`;
-      console.warn(`[API] ⚠ ${label}: ${errMsg}`);
-      prefixFallback(
-        'ERR_SUBROUTER_INVALID',
-        `Sub-router ${prefix} tidak valid (bukan Express Router)`,
-        'Pastikan file berisi module.exports = router.',
-        errMsg
+      console.warn(`[API] ${modulePath} tidak mengekspor Express Router`);
+      mountFallback(
+        `Sub-router ${prefix} tidak valid`,
+        `${modulePath} tidak mengekspor fungsi Router Express`
       );
-      return { mounted: false, prefix, path: modulePath, error: errMsg, errorCode: 'NOT_A_ROUTER', durationMs: durationMs() };
+      return false;
     }
 
+    /* Tier 1: OK */
     router.use(prefix, mod);
-    console.log(`[API] ✓ ${label}: ${prefix} (${modulePath})`);
-    return { mounted: true, prefix, path: modulePath, durationMs: durationMs() };
+    if (status) {
+      status.mounted = true;
+      status.error   = null;
+    }
+    return true;
+  } catch (err) {
+    /* Tier 3: require gagal — alasan apa pun */
+    const msg = err && err.message ? err.message : String(err);
+    console.error(`[API] Gagal load ${modulePath}:`, msg.slice(0, 300));
 
-  } catch (loadErr) {
-    const errCode = (loadErr && loadErr.code) || 'LOAD_ERROR';
-    const errMsg = (loadErr && loadErr.message) || String(loadErr);
-    console.error(`[API] ✗ Load error ${label} (${modulePath}):`, errMsg);
-    prefixFallback(
-      'ERR_SUBROUTER_LOAD_FAILED',
-      `Sub-router ${prefix} gagal di-load (internal error)`,
-      'Periksa log server dan GET /api/_diag untuk detail.',
-      errMsg
-    );
-    return { mounted: false, prefix, path: modulePath, error: errMsg, errorCode: errCode, durationMs: durationMs() };
+    const isMissing = err && err.code === 'MODULE_NOT_FOUND';
+    const publicMsg = isMissing
+      ? `Sub-router ${prefix} belum tersedia di deployment ini`
+      : `Sub-router ${prefix} gagal dimuat`;
+
+    mountFallback(publicMsg, msg);
+    return false;
   }
 }
 
-/* ══════════════ SPOTIFY — mount via defensive mountOptional ══════════════ */
-MOUNT_STATUS.spotify = mountOptional('/youtube', './youtube/route', 'Spotify');
+/* ────────────────────────────────────────────────
+   SPOTIFY — YouTube full-song router (v6.2)
+   Dipasang lewat mountOptional agar kegagalan Spotify
+   TIDAK memengaruhi AM (AM sudah terpasang di atas).
+   ──────────────────────────────────────────────── */
+mountOptional('/youtube', './youtube/route', 'youtube');
 
-if (!MOUNT_STATUS.spotify.mounted) {
-  MOUNT_STATUS.criticalErrors.push({
-    area: 'spotify',
-    name: 'spotify',
-    prefix: MOUNT_STATUS.spotify.prefix,
-    error: MOUNT_STATUS.spotify.error,
-    errorCode: MOUNT_STATUS.spotify.errorCode
-  });
-}
+/* ────────────────────────────────────────────────
+   X-API-Version header (additive)
+   ────────────────────────────────────────────────
+   Dipasang SETELAH AM mounts sehingga response AM
+   tidak berubah (AM tidak pernah melewati middleware
+   ini). Berlaku untuk:
+     • /api/youtube/*    (via /youtube mount)
+     • /api              (info)
+     • /api/health       (baru)
+     • /api/_diag        (baru)
+     • catch-all 404     (baru)
+   ──────────────────────────────────────────────── */
+router.use((req, res, next) => {
+  res.setHeader('X-API-Version', ROUTE_VERSION);
+  next();
+});
 
-/* ══════════════ HEALTH SUMMARY ══════════════ */
-function computeHealth() {
-  const amEntries = Object.values(MOUNT_STATUS.alightMotion);
-  const amMounted = amEntries.filter(v => v && v.mounted).length;
-  const amTotal = amEntries.length;
-  const allAmOk = amTotal > 0 && amMounted === amTotal;
-  const spotifyMounted = Boolean(MOUNT_STATUS.spotify && MOUNT_STATUS.spotify.mounted);
-
-  let status;
-  if (allAmOk && spotifyMounted) status = 'healthy';
-  else if (amMounted > 0 || spotifyMounted) status = 'degraded';
-  else status = 'unhealthy';
-
-  return {
-    status,
-    healthy: status !== 'unhealthy',
-    alightMotion: { mounted: amMounted, total: amTotal, allOk: allAmOk },
-    spotify: { mounted: spotifyMounted },
-    criticalErrors: MOUNT_STATUS.criticalErrors.length
-  };
-}
-
-/* ══════════════ GET /api — root info ══════════════ */
+/* ────────────────────────────────────────────────
+   GET /api — info singkat
+   ──────────────────────────────────────────────── */
 router.get('/', (req, res) => {
-  res.setHeader('Cache-Control', 'no-store');
-
-  const health = computeHealth();
-  const amMountedMap = Object.fromEntries(
-    Object.entries(MOUNT_STATUS.alightMotion).map(([k, v]) => [k, Boolean(v && v.mounted)])
-  );
-  const spotifyMounted = Boolean(MOUNT_STATUS.spotify && MOUNT_STATUS.spotify.mounted);
-
   res.json({
-    success: true,
-    name: 'IRGXYMODS API',
-    version: API_VERSION,
-    timestamp: new Date().toISOString(),
-    uptimeSec: Math.round((Date.now() - MOUNT_STATUS.startedAtMs) / 1000),
-    health,
-    mounted: {
-      alightMotion: amMountedMap,
-      spotify: spotifyMounted
-    },
+    success:        true,
+    name:           'IRGXYMODS API',
+    version:        AM_VERSION,           // AM version — preserved
+    spotifyVersion: SPOTIFY_LIB_VERSION,  // Spotify lib version
+    routeVersion:   ROUTE_VERSION,        // Router file version
+    timestamp:      new Date().toISOString(),
     endpoints: {
       alightMotion: [
         'GET  /api/status',
@@ -276,16 +211,14 @@ router.get('/', (req, res) => {
         'POST /api/auto',
         'GET  /api/email/generate'
       ],
-      spotify: spotifyMounted
-        ? [
-            'GET  /api/youtube/health',
-            'GET  /api/youtube/diag?id=VIDEO_ID',
-            'GET  /api/youtube/search?q=&limit=',
-            'GET  /api/youtube/stream?q=',
-            'GET  /api/youtube/audio?id=VIDEO_ID',
-            'GET  /api/youtube/lyrics?q='
-          ]
-        : '(belum ter-mount — lihat /api/_diag)',
+      spotify: [
+        'GET  /api/youtube/health',
+        'GET  /api/youtube/diag?id=VIDEO_ID',
+        'GET  /api/youtube/search?q=&limit=',
+        'GET  /api/youtube/stream?q=',
+        'GET  /api/youtube/audio?id=VIDEO_ID',
+        'GET  /api/youtube/lyrics?q='
+      ],
       meta: [
         'GET  /api',
         'GET  /api/health',
@@ -295,69 +228,100 @@ router.get('/', (req, res) => {
   });
 });
 
-/* ══════════════ GET /api/health — quick health ══════════════ */
+/* ────────────────────────────────────────────────
+   GET /api/health — status ringkas
+   ──────────────────────────────────────────────── */
 router.get('/health', (req, res) => {
-  res.setHeader('Cache-Control', 'no-store');
-
-  const health = computeHealth();
-  res.status(health.healthy ? 200 : 503).json({
-    success: health.healthy,
-    version: API_VERSION,
-    status: health.status,
-    alightMotion: health.alightMotion,
-    spotify: health.spotify,
-    criticalErrors: health.criticalErrors,
+  res.json({
+    success: true,
+    status:  'ok',
+    versions: {
+      alightMotion: AM_VERSION,
+      spotify:      SPOTIFY_LIB_VERSION,
+      route:        ROUTE_VERSION
+    },
+    mounts: MOUNT_STATUS,
+    uptime: Math.floor(process.uptime()),
     timestamp: new Date().toISOString()
   });
 });
 
-/* ══════════════ GET /api/_diag — diagnostic lengkap ══════════════ */
+/* ────────────────────────────────────────────────
+   GET /api/_diag — diagnostics lengkap
+   ──────────────────────────────────────────────── */
 router.get('/_diag', (req, res) => {
-  res.setHeader('Cache-Control', 'no-store');
+  const isProd = process.env.NODE_ENV === 'production';
+
+  const mounts = isProd
+    ? Object.fromEntries(
+        Object.entries(MOUNT_STATUS).map(([k, v]) => [k, {
+          mounted:  v.mounted,
+          prefix:   v.prefix,
+          triedAt:  v.triedAt,
+          hasError: Boolean(v.error)
+        }])
+      )
+    : MOUNT_STATUS;
 
   res.json({
     success: true,
-    version: API_VERSION,
-    startedAt: MOUNT_STATUS.startedAt,
-    startedAtMs: MOUNT_STATUS.startedAtMs,
-    uptimeSec: Math.round((Date.now() - MOUNT_STATUS.startedAtMs) / 1000),
-    node: process.version,
-    platform: process.platform,
-    pid: process.pid,
-    env: {
-      nodeEnv: process.env.NODE_ENV || '(unset)',
-      vercel: Boolean(process.env.VERCEL),
-      hasYtdlpPath: Boolean(process.env.YTDLP_PATH),
-      hasBackendBase: Boolean(process.env.BACKEND_BASE_URL),
-      ytdlpDebug: process.env.YTDLP_DEBUG === '1',
-      hasCacheDir: Boolean(process.env.YTDLP_CACHE_DIR),
-      hasJsRuntimes: Boolean(process.env.YTDLP_JS_RUNTIMES),
-      hasRemoteComponents: Boolean(process.env.YTDLP_REMOTE_COMPONENTS),
-      hasPlayerClients: Boolean(process.env.YTDLP_PLAYER_CLIENTS),
-      hasAudioFormat: Boolean(process.env.YTDLP_AUDIO_FORMAT),
-      forceIpv4: process.env.YTDLP_FORCE_IPV4 === '1'
+    versions: {
+      alightMotion: AM_VERSION,
+      spotify:      SPOTIFY_LIB_VERSION,
+      route:        ROUTE_VERSION
     },
-    mounts: {
-      alightMotion: MOUNT_STATUS.alightMotion,
-      spotify: MOUNT_STATUS.spotify
+    node: {
+      version:  process.version,
+      platform: process.platform,
+      arch:     process.arch
     },
-    criticalErrors: MOUNT_STATUS.criticalErrors,
-    health: computeHealth(),
+    env: isProd ? 'production' : (process.env.NODE_ENV || 'development'),
+    mounts,
+    uptime: Math.floor(process.uptime()),
     timestamp: new Date().toISOString()
   });
 });
 
-/* ══════════════ CATCH-ALL 404 untuk /api/* ══════════════ */
-router.use((req, res, next) => {
-  if (res.headersSent) return;
+/* ────────────────────────────────────────────────
+   CATCH-ALL 404 JSON untuk /api/* tak dikenal
+   ────────────────────────────────────────────────
+   Catatan:
+   • /api/youtube/* yang tak dikenal sudah ditangani
+     catch-all 404 internal youtube/route.js — sub-router
+     tersebut yang membalas, bukan handler ini.
+   • Handler ini hanya menangkap /api/* di luar AM dan
+     /youtube (mis. /api/unknown, /api/foo/bar).
+   • /api/youtube/* saat youtube gagal mount → 503
+     fallback (dipasang oleh mountOptional), bukan 404.
+   ──────────────────────────────────────────────── */
+router.use((req, res) => {
   res.status(404).json({
     success: false,
-    code: 'ERR_API_NOT_FOUND',
-    message: 'Endpoint API tidak ditemukan',
-    method: req.method,
-    path: req.originalUrl,
-    version: API_VERSION,
-    hint: 'Lihat GET /api untuk daftar endpoint yang tersedia.'
+    code:    'ERR_NOT_FOUND',
+    message: `Endpoint tidak ditemukan: ${req.method} ${req.originalUrl}`,
+    available: {
+      alightMotion: [
+        'GET  /api/status',
+        'GET  /api/stats',
+        'POST /api/send-link',
+        'POST /api/verify-link',
+        'POST /api/auto',
+        'GET  /api/email/generate'
+      ],
+      spotify: [
+        'GET  /api/youtube/health',
+        'GET  /api/youtube/diag?id=VIDEO_ID',
+        'GET  /api/youtube/search?q=&limit=',
+        'GET  /api/youtube/stream?q=',
+        'GET  /api/youtube/audio?id=VIDEO_ID',
+        'GET  /api/youtube/lyrics?q='
+      ],
+      meta: [
+        'GET  /api',
+        'GET  /api/health',
+        'GET  /api/_diag'
+      ]
+    }
   });
 });
 
