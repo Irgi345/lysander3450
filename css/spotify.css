@@ -1,68 +1,49 @@
 /* ================================================================
-   IRGXYMODS — SPOTIFY CLONE (spotify.css v4.2)
+   IRGXYMODS — SPOTIFY CLONE (spotify.css v4.3)
    File   : css/spotify.css
    Pasang : <link rel="stylesheet" href="../css/spotify.css">
-   Match  : html/spotify.html v4.1 + js/spotify.js v5.2
+   Match  : html/spotify.html v4.1.1 + js/spotify.js v5.2
    ================================================================
-   CHANGELOG v4.2 (fix dari v4.1):
+   CHANGELOG v4.3 (dari v4.2):
+     • MAJOR: Fullscreen Now Playing controls styling (HTML v4.1.1).
+       - .sp-now-controls wrapper (3 baris: progress + transport + secondary)
+       - .sp-now-progress-track / -buffer / -fill / -thumb
+       - .sp-now-controls-row + .sp-now-ctrl + .sp-now-play + .sp-now-ctrl-sm
+       - .sp-now-secondary-row + .sp-now-volume-wrap/-track/-fill/-thumb
+       - .sp-now-header-actions + .sp-now-meta-actions + .sp-now-badge
+       - .sp-now-popover + .sp-now-popover-item (sleep/device/more)
+     • LAYOUT: .sp-now-fullscreen → 3 zona (header flow, body flex:1,
+       controls flow). .sp-now-header dari absolute → relative (flow).
+       .sp-now-body: min-height:0 + justify-content: safe center.
+       .sp-now-cover-lg: min(280px, 35vh) — muat bersama controls.
+     • A11Y: --sp-gold variable (dari literal #d4af6a). [hidden] list
+       ditambah .sp-now-popover[hidden] & #spNowBadge[hidden].
+     • RESPONSIVE: mobile fullscreen controls compact.
+     • ANIMATION: spPopoverIn keyframe.
+     • Semua selector v4.2/v4.1/v4.0 dipertahankan → backward compat.
+
+   CHANGELOG v4.2 (dari v4.1):
      • FIX #1 (CRITICAL): .sp-progress-track → box-sizing: content-box
-       Wajib untuk trick padding+background-clip. Tanpa ini, jika
-       css/style.css global set *{box-sizing:border-box}, progress
-       fill TIDAK TERLIHAT (height:4px = 0px content).
      • FIX #2 (CRITICAL): .sp-queue-body .sp-track-album/-dur/-actions
-       di-hide. Track template punya 6 child, queue override 2 kolom —
-       tanpa hide, 4 sel sisa wrap ke baris baru → queue rusak.
-     • FIX #3 (HIGH): .sp-card-artist missing → ditambah. Artist card
-       HTML pakai .sp-card-artist, image wajib bulat + title center.
-     • FIX #4 (MEDIUM): .sp-now-lyrics overflow-x: hidden. Cegah
-       horizontal scrollbar dari .sp-lyrics-line.active scale(1.05).
-     • FIX #5 (LOW): .sp-lyrics-line overflow-wrap: break-word.
-       Lirik panjang tanpa spasi tidak overflow keluar container.
+       di-hide (queue grid 2 kolom override)
+     • FIX #3 (HIGH): .sp-card-artist styling (bulat + title center)
+     • FIX #4 (MEDIUM): .sp-now-lyrics overflow-x: hidden
+     • FIX #5 (LOW): .sp-lyrics-line overflow-wrap: break-word
      • FIX #6 (LOW): .sp-player-bar::before gradient gold → #d4af6a
-       Konsisten dengan palet Dark-Luxury state.
-     • FIX #7 (cosmetic): header match → js/spotify.js v5.2.
-     • Semua selector v4.0/v4.1 dipertahankan → backward compatible.
+     • FIX #7 (cosmetic): header match → js/spotify.js v5.2
 
    CHANGELOG v4.1 (dari v4.0):
-     • Alias lengkap untuk class HTML v4.1:
-         .sp-player-icon     → alias .sp-icon-btn (player bar)
-         .sp-player-controls → alias .sp-controls
-         .sp-progress-row    → alias .sp-progress
-         .sp-volume-wrap     → alias .sp-volume (dgn track di dalam)
-         .sp-like-btn        → style khusus
-         .sp-queue-header    → alias .sp-drawer-header
-         .sp-queue-body      → alias .sp-drawer-body
-         #spQueueCount       → styled (id-based, bukan class)
-         .sp-now-header      → wrapper posisi absolute untuk close btn
-         .sp-now-body        → alias .sp-now-content
-         .sp-now-info-lg     → wrapper title + artist (flex column center)
-         .sp-profile-hero    → alias .sp-profile-header
-         .sp-profile-avatar  → alias .sp-profile-avatar-lg
-         .sp-profile-info    → alias .sp-profile-meta
-         .sp-profile-stats   → alias .sp-profile-stats-grid
-         .sp-modal-content   → alias .sp-modal-panel
-         .sp-modal-close     → tombol X header modal (baru)
-         .sp-modal-header h2 → style h2 dalam header
-         .sp-setting-group   → alias .sp-settings-section
-         .sp-setting-group h3→ style heading (baru)
-         .sp-radio-row       → alias .sp-radio
-         .sp-checkbox-row    → checkbox + span (bukan toggle switch)
-         .sp-slider-row      → alias .sp-eq-band
-         .sp-field           → alias .sp-form-row
-         .sp-track-info      → alias .sp-track-meta (min-width:0)
-         .sp-playlist-picker-icon → alias .sp-playlist-picker-cover
-         .sp-playlist-picker-arrow → chevron kanan (baru)
-         .sp-add-to-playlist-list  → container scrollable (baru)
-     • Player bar mobile: hide .sp-volume-wrap juga
-     • Toast container z-index override khusus .sp-body
+     • 27+ alias selector untuk class HTML v4.1 (player bar, queue,
+       profile, modal, form, picker, dll)
+     • Player bar mobile: hide .sp-volume-wrap
+     • Toast container z-index override .sp-body
      • .sp-player-icon.active::after (dot indicator)
-     • Semua selector v4.0 dipertahankan → backward compatible
 
    STRUKTUR FILE:
      1. Variables            14. Profile View
      2. Base & Body          15. Player Bar
      3. [hidden] Fix         16. Queue Drawer
-     4. App Layout           17. Now Playing Fullscreen & Lyrics
+     4. App Layout           17. Now Playing Fullscreen & Lyrics (v4.3 enhanced)
      5. Sidebar              18. Context Menu
      6. Topbar               19. Modals
      7. View Container       20. Forms
@@ -79,6 +60,8 @@
   --sp-green: #1DB954;
   --sp-green-hover: #1ed760;
   --sp-green-active: #169c46;
+  --sp-gold: #d4af6a;
+  --sp-gold-hover: #e8c88a;
   --sp-black: #000000;
   --sp-bg: #121212;
   --sp-base: #121212;
@@ -160,8 +143,7 @@
   border-radius: var(--sp-radius-sm);
 }
 
-/* v4.1: toast container z-index khusus .sp-body
-   — WAJIB di atas modal (--sp-z-modal: 500) → toast 600 */
+/* v4.1: toast container z-index khusus .sp-body — WAJIB di atas modal */
 .sp-body .toast-container {
   z-index: var(--sp-z-toast);
 }
@@ -181,7 +163,9 @@
 #spLoginBtn[hidden],
 #spUserTopbar[hidden],
 #spViewLoading[hidden],
-#spSearchHistorySection[hidden] {
+#spSearchHistorySection[hidden],
+.sp-now-popover[hidden],
+#spNowBadge[hidden] {
   display: none !important;
 }
 
@@ -953,7 +937,7 @@
 }
 .sp-track-img img { width: 100%; height: 100%; object-fit: cover; display: block; }
 
-/* v4.1: alias .sp-track-meta → .sp-track-info (HTML v4.1 pakai -info) */
+/* v4.1: alias .sp-track-meta → .sp-track-info */
 .sp-track-meta,
 .sp-track-info { min-width: 0; }
 
@@ -1029,7 +1013,6 @@
 }
 .sp-card:hover { background: var(--sp-card-hover); transform: scale(1.02); }
 
-/* B2 fix: .sp-card-img-wrap + .sp-card-play overlay (untuk 5 template) */
 .sp-card-img-wrap {
   position: relative;
   margin-bottom: 14px;
@@ -1086,9 +1069,7 @@
   line-height: 1.4;
 }
 
-/* FIX #3: artist card — HTML artistCardTemplate pakai .sp-card-artist.
-   Image wajib bulat + title center supaya match Spotify look.
-   Tanpa rule ini, artist card render kotak (bukan circular). */
+/* FIX #3 (v4.2): artist card styling */
 .sp-card-artist { text-align: center; }
 .sp-card-artist .sp-card-img-wrap { border-radius: 50%; }
 .sp-card-artist .sp-card-title { text-align: center; }
@@ -1233,13 +1214,13 @@
   padding: 0 var(--sp-space-4);
   z-index: var(--sp-z-player);
 }
-/* FIX #6: gold accent konsisten dengan palet Dark-Luxury #d4af6a */
+/* FIX #6: gold accent konsisten palette (v4.3: pakai var) */
 .sp-player-bar::before {
   content: '';
   position: absolute;
   top: 0; left: 0; right: 0;
   height: 2px;
-  background: linear-gradient(90deg, #d4af6a, #e8c88a, #d4af6a);
+  background: linear-gradient(90deg, var(--sp-gold), var(--sp-gold-hover), var(--sp-gold));
   opacity: 0.5;
 }
 
@@ -1373,9 +1354,8 @@
 }
 
 /* FIX #1 (CRITICAL): box-sizing: content-box WAJIB untuk trick
-   padding+background-clip di bawah. Tanpa ini — jika css/style.css
-   global set *{box-sizing:border-box}, maka height:4px pada border-box
-   menyisakan 0px content → progress fill + handle INVISIBLE. */
+   padding+background-clip. Tanpa ini, jika css/style.css global set
+   *{box-sizing:border-box}, progress fill + handle jadi INVISIBLE. */
 .sp-progress-track {
   flex: 1;
   box-sizing: content-box;
@@ -1540,12 +1520,7 @@
 .sp-drawer-body .sp-track:hover,
 .sp-queue-body .sp-track:hover { background: var(--sp-hover); }
 
-/* FIX #2 (CRITICAL): trackRowTemplate punya 6 child sel:
-   num · img · info · album · dur · actions.
-   Grid override 2 kolom di atas hanya menghitung num+img; 4 sel
-   sisanya (info·album·dur·actions) WAJIB di-hide supaya tidak wrap
-   ke baris baru dan merusak layout queue. Defensif terhadap JS
-   yang mungkin belum hide via inline style. */
+/* FIX #2 (CRITICAL): hide 4 extra cells in queue grid */
 .sp-drawer-body .sp-track-album,
 .sp-drawer-body .sp-track-dur,
 .sp-drawer-body .sp-track-actions,
@@ -1554,9 +1529,6 @@
 .sp-queue-body .sp-track-actions {
   display: none;
 }
-/* num tetap tampil (kolom 1), img kolom 2 — info (.sp-track-info)
-   jadi isi utama baris 3? Tidak — info di-nol-kan grid-column-span:
-   info span 1 kolom terakhir supaya title artist tetap kebaca. */
 .sp-drawer-body .sp-track-info,
 .sp-queue-body .sp-track-info {
   grid-column: 2;
@@ -1564,7 +1536,7 @@
 }
 .sp-drawer-body .sp-track-num,
 .sp-queue-body .sp-track-num {
-  display: none; /* queue fokus cover + info, tidak butuh nomor */
+  display: none;
 }
 .sp-drawer-body .sp-track-img,
 .sp-queue-body .sp-track-img {
@@ -1592,55 +1564,58 @@
   filter: blur(60px) brightness(0.5);
   transform: scale(1.2);
   z-index: 0;
+  pointer-events: none;
 }
 
-/* v4.1: header wrapper posisi absolute utk tombol close */
+/* v4.3: HEADER — flow (bukan absolute) supaya tidak overlap dengan body.
+   Struktur HTML v4.1.1: #spNowClose (kiri) + .sp-now-header-actions (kanan). */
 .sp-now-header {
-  position: absolute;
-  top: 0; left: 0; right: 0;
-  padding: var(--sp-space-5);
-  z-index: 2;
+  position: relative;
+  flex-shrink: 0;
+  padding: var(--sp-space-3) var(--sp-space-5);
+  z-index: 5;
   display: flex;
   align-items: center;
-  justify-content: flex-start;
+  justify-content: space-between;
+  gap: var(--sp-space-3);
 }
-.sp-now-header .sp-icon-btn {
-  width: 44px; height: 44px;
-  background: rgba(0,0,0,0.5);
+
+.sp-now-header-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-space-1);
+  flex-wrap: nowrap;
+}
+
+.sp-now-header .sp-icon-btn,
+.sp-now-header .sp-now-collapse {
+  width: 40px;
+  height: 40px;
+  background: rgba(0,0,0,0.45);
   color: #fff;
   font-size: 1rem;
+  border: none;
   border-radius: 50%;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: background 0.15s, color 0.15s;
+  padding: 0;
+  flex-shrink: 0;
 }
-.sp-now-header .sp-icon-btn:hover {
+.sp-now-header .sp-icon-btn:hover,
+.sp-now-header .sp-now-collapse:hover {
   background: rgba(0,0,0,0.75);
   transform: none;
 }
-
-/* v4.1: alias .sp-now-content → .sp-now-body */
-.sp-now-content,
-.sp-now-body {
-  position: relative;
-  z-index: 1;
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: var(--sp-space-4);
-  padding: var(--sp-space-6) var(--sp-space-5);
-  text-align: center;
-  overflow-y: auto;
+.sp-now-header .sp-icon-btn.active,
+.sp-now-header .sp-icon-btn[aria-pressed="true"],
+.sp-now-header .sp-now-collapse.active {
+  color: var(--sp-green);
 }
 
-.sp-now-info-lg {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: var(--sp-space-1);
-  width: 100%;
-  max-width: 90%;
-}
-
+/* Legacy close button (v4.1) — backward compat */
 .sp-now-close {
   position: absolute;
   top: var(--sp-space-5);
@@ -1657,9 +1632,90 @@
 }
 .sp-now-close:hover { background: rgba(0,0,0,0.75); }
 
+/* v4.3: BODY — 3-zone layout aware. min-height:0 kritikal untuk flex shrink;
+   justify-content: safe center → center jika muat, top-align jika overflow. */
+.sp-now-body {
+  position: relative;
+  z-index: 1;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: safe center;
+  gap: var(--sp-space-4);
+  padding: var(--sp-space-4) var(--sp-space-5);
+  text-align: center;
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+
+.sp-now-info-lg {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--sp-space-2);
+  width: 100%;
+  max-width: 90%;
+}
+
+/* v4.3: META ACTIONS (like + add-playlist + badge) di bawah title/artist */
+.sp-now-meta-actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-space-3);
+  flex-wrap: wrap;
+  margin-top: var(--sp-space-1);
+}
+
+.sp-now-meta-actions .sp-icon-btn {
+  width: 40px;
+  height: 40px;
+  background: rgba(255,255,255,0.08);
+  color: #fff;
+  border: none;
+  border-radius: 50%;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 1.05rem;
+  padding: 0;
+  transition: background 0.15s, color 0.15s, transform 0.15s;
+}
+.sp-now-meta-actions .sp-icon-btn:hover {
+  background: rgba(255,255,255,0.16);
+  transform: scale(1.05);
+}
+.sp-now-meta-actions .sp-icon-btn.active,
+.sp-now-meta-actions .sp-icon-btn[aria-pressed="true"] {
+  color: var(--sp-green);
+}
+
+/* v4.3: BADGE "Publik • Full Song" — gold accent (dark-luxury feel) */
+.sp-now-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: var(--sp-radius-full);
+  background: rgba(212, 175, 106, 0.15);
+  border: 1px solid rgba(212, 175, 106, 0.4);
+  color: var(--sp-gold);
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.3px;
+  white-space: nowrap;
+}
+.sp-now-badge i { color: var(--sp-gold); }
+
+/* v4.3: cover — responsif terhadap viewport height (layout 3-zona) */
 .sp-now-cover-lg {
-  width: 320px; height: 320px;
-  max-width: 70vw; max-height: 70vw;
+  width: min(280px, 35vh);
+  height: min(280px, 35vh);
+  max-width: 65vw;
+  max-height: 65vw;
   border-radius: var(--sp-radius-md);
   background: linear-gradient(135deg, #333, #555);
   display: flex;
@@ -1669,6 +1725,7 @@
   font-size: 3rem;
   overflow: hidden;
   box-shadow: 0 30px 60px rgba(0,0,0,0.6);
+  flex-shrink: 0;
 }
 .sp-now-cover-lg img { width: 100%; height: 100%; object-fit: cover; }
 
@@ -1686,10 +1743,8 @@
   margin: 0;
 }
 
-/* v4.1 + FIX #4: .sp-now-lyrics adalah PARENT scrollable (Bug #1
-   fix v5.1 syncLyrics via container.closest('.sp-now-lyrics')).
-   overflow-x: hidden — cegah horizontal scrollbar dari
-   .sp-lyrics-line.active scale(1.05) yang bleed ke kanan. */
+/* FIX #4 (v4.2): .sp-now-lyrics = parent scrollable (Bug #1 v5.1 fix).
+   overflow-x: hidden — cegah horizontal scrollbar dari scale(1.05). */
 .sp-now-lyrics {
   margin-top: var(--sp-space-4);
   max-width: 560px;
@@ -1713,7 +1768,7 @@
   padding: var(--sp-space-3) 0;
 }
 
-/* FIX #5: word-wrap — lirik panjang tanpa spasi tidak overflow */
+/* FIX #5 (v4.2): word-wrap — lirik panjang tanpa spasi tidak overflow */
 .sp-lyrics-line {
   font-size: 1rem;
   line-height: 1.6;
@@ -1742,6 +1797,278 @@
   align-items: center;
   justify-content: center;
   padding: var(--sp-space-3) 0;
+}
+
+/* ─── v4.3: FULLSCREEN CONTROLS (bottom 3-row) ─── */
+.sp-now-controls {
+  flex-shrink: 0;
+  padding: var(--sp-space-3) var(--sp-space-5) calc(var(--sp-space-5) + env(safe-area-inset-bottom, 0px));
+  background: linear-gradient(180deg, transparent 0%, rgba(0,0,0,0.55) 100%);
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-space-3);
+}
+
+/* Progress row */
+.sp-now-progress-row {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-space-3);
+  width: 100%;
+  max-width: 720px;
+  margin: 0 auto;
+}
+
+.sp-now-time {
+  font-size: 0.75rem;
+  color: var(--sp-subdued);
+  min-width: 44px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.sp-now-time-cur { text-align: right; }
+.sp-now-time-dur { text-align: left; }
+
+/* FIX (v4.3): progress track fullscreen — mirror .sp-progress-track trick */
+.sp-now-progress-track {
+  flex: 1;
+  box-sizing: content-box;
+  height: 4px;
+  background: rgba(255,255,255,0.15);
+  border-radius: 2px;
+  position: relative;
+  cursor: pointer;
+  transition: height 0.15s;
+  padding: 8px 0;
+  background-clip: content-box;
+  min-width: 60px;
+}
+.sp-now-progress-track:hover { height: 6px; }
+
+.sp-now-progress-buffer {
+  position: absolute;
+  inset: 0;
+  background: rgba(255,255,255,0.25);
+  border-radius: 2px;
+  width: 0%;
+  pointer-events: none;
+}
+
+.sp-now-progress-fill {
+  position: relative;
+  height: 100%;
+  background: #fff;
+  border-radius: 2px;
+  width: 0%;
+  pointer-events: none;
+  z-index: 1;
+  transition: width 0.1s linear;
+}
+.sp-now-progress-track:hover .sp-now-progress-fill { background: var(--sp-green); }
+
+.sp-now-progress-thumb {
+  position: absolute;
+  top: 50%;
+  left: 0%;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #fff;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  box-shadow: 0 2px 6px rgba(0,0,0,0.6);
+  z-index: 2;
+  transition: width 0.15s, height 0.15s;
+}
+.sp-now-progress-track:hover .sp-now-progress-thumb {
+  width: 16px;
+  height: 16px;
+}
+
+/* Transport row */
+.sp-now-controls-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-space-5);
+  max-width: 720px;
+  margin: 0 auto;
+}
+
+.sp-now-ctrl {
+  background: none;
+  border: none;
+  color: var(--sp-subdued);
+  cursor: pointer;
+  font-size: 1.4rem;
+  padding: 0;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  transition: color 0.15s, transform 0.15s;
+  flex-shrink: 0;
+}
+.sp-now-ctrl:hover { color: #fff; transform: scale(1.08); }
+.sp-now-ctrl.active,
+.sp-now-ctrl[aria-pressed="true"] { color: var(--sp-green); }
+
+.sp-now-play {
+  width: 64px;
+  height: 64px;
+  border-radius: 50%;
+  background: #fff;
+  color: var(--sp-black);
+  border: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 1.6rem;
+  cursor: pointer;
+  box-shadow: 0 4px 16px rgba(0,0,0,0.6);
+  transition: transform 0.15s, background 0.2s;
+  flex-shrink: 0;
+}
+.sp-now-play:hover { transform: scale(1.06); background: #f0f0f0; }
+.sp-now-play i.fa-play { margin-left: 4px; }
+
+/* Secondary row (volume + lyrics toggle + browser fullscreen) */
+.sp-now-secondary-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-space-4);
+  padding-top: var(--sp-space-2);
+  max-width: 720px;
+  margin: 0 auto;
+}
+
+.sp-now-ctrl-sm {
+  background: none;
+  border: none;
+  color: var(--sp-subdued);
+  cursor: pointer;
+  font-size: 1rem;
+  padding: 0;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  transition: color 0.15s, background 0.15s, transform 0.15s;
+  flex-shrink: 0;
+}
+.sp-now-ctrl-sm:hover {
+  color: #fff;
+  background: rgba(255,255,255,0.08);
+  transform: scale(1.05);
+}
+.sp-now-ctrl-sm.active,
+.sp-now-ctrl-sm[aria-pressed="true"] { color: var(--sp-green); }
+
+.sp-now-volume-wrap {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-space-2);
+  max-width: 200px;
+  flex: 1 1 auto;
+}
+
+.sp-now-volume-track {
+  flex: 1;
+  box-sizing: content-box;
+  height: 4px;
+  background: rgba(255,255,255,0.15);
+  border-radius: 2px;
+  position: relative;
+  cursor: pointer;
+  padding: 8px 0;
+  background-clip: content-box;
+  min-width: 60px;
+}
+.sp-now-volume-track:hover { height: 6px; }
+
+.sp-now-volume-fill {
+  height: 100%;
+  background: #fff;
+  border-radius: 2px;
+  width: 70%;
+  pointer-events: none;
+  transition: width 0.1s linear;
+}
+.sp-now-volume-track:hover .sp-now-volume-fill { background: var(--sp-green); }
+
+.sp-now-volume-thumb {
+  position: absolute;
+  top: 50%;
+  left: 70%;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: #fff;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  box-shadow: 0 2px 4px rgba(0,0,0,0.5);
+}
+.sp-now-volume-track:hover .sp-now-volume-thumb { width: 14px; height: 14px; }
+
+/* ─── v4.3: POPOVERS (sleep timer / device picker / more options) ─── */
+.sp-now-popover {
+  position: absolute;
+  top: 64px;
+  right: var(--sp-space-4);
+  background: var(--sp-elevated);
+  border-radius: var(--sp-radius-md);
+  padding: var(--sp-space-1);
+  box-shadow: var(--sp-shadow-lg);
+  border: 1px solid var(--sp-border);
+  min-width: 200px;
+  max-width: 280px;
+  z-index: 20;
+  animation: spPopoverIn 0.18s ease;
+}
+
+.sp-now-popover-item {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-space-3);
+  width: 100%;
+  padding: 10px 14px;
+  background: none;
+  border: none;
+  color: #fff;
+  text-align: left;
+  cursor: pointer;
+  border-radius: var(--sp-radius-sm);
+  font-family: inherit;
+  font-size: 0.88rem;
+  font-weight: 500;
+  transition: background 0.15s;
+}
+.sp-now-popover-item:hover { background: var(--sp-hover); }
+.sp-now-popover-item i { color: var(--sp-subdued); width: 16px; text-align: center; }
+.sp-now-popover-item:hover i { color: #fff; }
+.sp-now-popover-item[aria-current="true"] { color: var(--sp-green); }
+.sp-now-popover-item[aria-current="true"] i { color: var(--sp-green); }
+
+/* Legacy alias: .sp-now-content (v4.1) → .sp-now-body */
+.sp-now-content {
+  position: relative;
+  z-index: 1;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: safe center;
+  gap: var(--sp-space-4);
+  padding: var(--sp-space-4) var(--sp-space-5);
+  text-align: center;
+  overflow-y: auto;
 }
 
 /* ══════════════ 18. CONTEXT MENU ══════════════ */
@@ -1843,7 +2170,6 @@
 .sp-modal-title i,
 .sp-modal-header h2 i { color: var(--sp-green); }
 
-/* v4.1: tombol close header modal */
 .sp-modal-close {
   background: none;
   border: none;
@@ -2225,6 +2551,11 @@
   from { transform: translateY(-12px); opacity: 0; }
   to { transform: translateY(0); opacity: 1; }
 }
+/* v4.3: popover entrance */
+@keyframes spPopoverIn {
+  from { transform: translateY(-6px) scale(0.96); opacity: 0; }
+  to { transform: translateY(0) scale(1); opacity: 1; }
+}
 
 /* ══════════════ 25. RESPONSIVE ══════════════ */
 @media (max-width: 1024px) {
@@ -2269,7 +2600,6 @@
   .sp-player-center { display: none; }
   .sp-player-right { grid-column: 2; }
 
-  /* v4.1: hide both .sp-volume AND .sp-volume-wrap */
   .sp-volume,
   .sp-volume-wrap { display: none; }
   .sp-now-cover { width: 44px; height: 44px; }
@@ -2293,7 +2623,6 @@
   .sp-track-album,
   .sp-track-dur { display: none; }
 
-  /* Queue mobile: hide num kolom biar info lega */
   .sp-drawer-body .sp-track,
   .sp-queue-body .sp-track {
     grid-template-columns: 44px 1fr;
@@ -2316,8 +2645,41 @@
 
   .sp-modal-panel,
   .sp-modal-content { max-width: 100%; }
-  .sp-now-cover-lg { width: 60vw; height: 60vw; }
-  .sp-now-title-lg { font-size: 1.4rem; }
+
+  /* v4.3: fullscreen compact di mobile */
+  .sp-now-header { padding: var(--sp-space-2) var(--sp-space-3); }
+  .sp-now-header .sp-icon-btn,
+  .sp-now-header .sp-now-collapse { width: 36px; height: 36px; font-size: 0.9rem; }
+  .sp-now-header-actions { gap: 2px; }
+
+  .sp-now-body { padding: var(--sp-space-3) var(--sp-space-3); gap: var(--sp-space-3); }
+  .sp-now-cover-lg {
+    width: min(220px, 45vw, 30vh);
+    height: min(220px, 45vw, 30vh);
+    font-size: 2rem;
+  }
+  .sp-now-title-lg { font-size: 1.3rem; }
+  .sp-now-artist-lg { font-size: 0.95rem; }
+  .sp-now-meta-actions .sp-icon-btn { width: 36px; height: 36px; font-size: 0.95rem; }
+  .sp-now-badge { font-size: 0.65rem; padding: 4px 10px; }
+  .sp-now-lyrics { max-height: 30vh; margin-top: var(--sp-space-2); }
+  .sp-lyrics-line { font-size: 0.92rem; }
+
+  .sp-now-controls { padding: var(--sp-space-2) var(--sp-space-3) calc(var(--sp-space-3) + env(safe-area-inset-bottom, 0px)); gap: var(--sp-space-2); }
+  .sp-now-controls-row { gap: var(--sp-space-4); }
+  .sp-now-ctrl { width: 40px; height: 40px; font-size: 1.2rem; }
+  .sp-now-play { width: 56px; height: 56px; font-size: 1.4rem; }
+  .sp-now-ctrl-sm { width: 32px; height: 32px; font-size: 0.9rem; }
+  .sp-now-time { font-size: 0.68rem; min-width: 36px; }
+  .sp-now-secondary-row { gap: var(--sp-space-3); padding-top: var(--sp-space-1); }
+  .sp-now-volume-wrap { max-width: 140px; }
+
+  .sp-now-popover {
+    top: 56px;
+    right: var(--sp-space-2);
+    min-width: 200px;
+    max-width: calc(100vw - 16px);
+  }
 }
 
 @media (max-width: 480px) {
@@ -2326,8 +2688,6 @@
   .sp-section-title { font-size: 1.2rem; }
   .sp-nav-circle { width: 28px; height: 28px; }
   .sp-topbar { padding: 10px var(--sp-space-3); gap: 10px; }
-  .sp-now-fullscreen .sp-now-cover-lg { width: 70vw; height: 70vw; }
-  .sp-now-fullscreen .sp-now-title-lg { font-size: 1.4rem; }
   .sp-grid { grid-template-columns: 1fr 1fr; }
   .sp-queue-drawer { width: 100%; }
   .sp-profile-stats-grid,
@@ -2337,6 +2697,26 @@
   .sp-modal-content { max-height: 92vh; }
   .sp-eq-band,
   .sp-slider-row { grid-template-columns: 50px 1fr; }
+
+  /* v4.3: mobile small — fullscreen lebih compact lagi */
+  .sp-now-cover-lg {
+    width: min(180px, 50vw, 26vh);
+    height: min(180px, 50vw, 26vh);
+  }
+  .sp-now-title-lg { font-size: 1.15rem; }
+  .sp-now-artist-lg { font-size: 0.85rem; }
+  .sp-now-controls-row { gap: var(--sp-space-3); }
+  .sp-now-ctrl { width: 38px; height: 38px; font-size: 1.1rem; }
+  .sp-now-play { width: 52px; height: 52px; font-size: 1.3rem; }
+  .sp-now-secondary-row { gap: var(--sp-space-2); }
+  .sp-now-popover {
+    right: var(--sp-space-1);
+    left: var(--sp-space-1);
+    min-width: auto;
+    max-width: none;
+  }
+  .sp-now-lyrics { max-height: 26vh; }
+  .sp-lyrics-line { font-size: 0.85rem; }
 }
 
 /* ══════════════ 26. ACCESSIBILITY ══════════════ */
@@ -2351,4 +2731,4 @@
   }
 }
 
-/* ══════════════ END OF FILE (v4.2) ══════════════ */
+/* ══════════════ END OF FILE (v4.3) ══════════════ */
