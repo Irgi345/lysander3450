@@ -507,14 +507,14 @@ async function resolveViaInnertube(videoId) {
   if (!INNERTUBE_ENABLED) throw new Error('Innertube disabled');
 
   const client = {
-    clientName: 'ANDROID_VR',
-    clientVersion: INNERTUBE_CLIENT_VERSION,
-    androidSdkVersion: 32,
-    osName: 'Android',
-    osVersion: '12',
-    hl: 'en',
-    gl: 'US'
-  };
+  clientName: 'VISIONOS',
+  clientVersion: '1.02',        // versi yang dikenal baik per 2026
+  deviceMake: 'Apple',
+  deviceModel: 'RealityDevice17,1',
+  osName: 'visionOS',
+  osVersion: '26.5.23O471',
+  hl: 'en', gl: 'US'
+};
   if (INNERTUBE_VISITOR_DATA) client.visitorData = INNERTUBE_VISITOR_DATA;
 
   const payload = {
