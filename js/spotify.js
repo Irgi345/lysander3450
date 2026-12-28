@@ -1,43 +1,30 @@
 /* ================================================================
-   IRGXYMODS — SPOTIFY CLONE (spotify.js v5.3)
+   IRGXYMODS — SPOTIFY CLONE (spotify.js v5.4)
    Path   : js/spotify.js
    Match  : html/spotify.html v4.1.1 + css/spotify.css v4.3
             + app/api/youtube/route.js v6.2 + server.js v2.1
 
-   CHANGELOG v5.3 (dari v5.2):
-     🐛 FIX #1: ensureAudio() pakai DOM element #spAudio (fallback
-                new Audio()) → Range 206 inspectable, playsinline.
-     🐛 FIX #2: bind 15+ tombol fullscreen (play/pause/next/prev/
-                shuffle/repeat/like/add-playlist/volume/progress/
-                sleep-timer/share/device/queue/more/lyrics-toggle/
-                browser-fullscreen).
-     🐛 FIX #3: popover toggle (sleep/device/more) + click-outside
-                close + aria-expanded sync.
-     🐛 FIX #4: semua updateXxxUI() sync ke fullscreen IDs +
-                aria-pressed + aria-valuenow + aria-valuetext.
-     🐛 FIX #5: #spNowBadge show if track.source === 'youtube'.
-                resolveAudioForTrack set track.source/resolver/videoId.
-     🐛 FIX #6: renderCardGrid — TIDAK set img.src='' saat artwork
-                kosong (cegah request ke origin sendiri).
-     🐛 FIX #7: keyboard nav untuk .sp-track & .sp-card (Enter/Space
-                pada role="button" tabindex="0") + slider Arrow keys.
-     🐛 FIX #8: sleep timer, share (navigator.share → clipboard →
-                prompt), browser fullscreen API, lyrics toggle.
-     ✨ NEW:    updateFullscreenUI() helper — 1 call sync semua.
-     ✨ NEW:    #spNowQueue → toggle queue drawer (sama seperti #spQueueBtn).
-     ✨ NEW:    #spNowMoreInfo → toast info lagu + videoId/resolver.
+   CHANGELOG v5.4 (dari v5.3) — FIX "PLAY >1 MENIT":
+     🔥 FIX #1: resolveAudioForTrack PAKAI PROXY /audio?id=VIDEO_ID
+                (bukan data.audioUrl direct googlevideo).
+                Direct URL kena throttle ~60s + tidak ada Range 206.
+     🔥 FIX #2: Validasi videoId 11+ char sebelum build URL.
+     🔥 FIX #3: playTrack → audio.load() explicit force Range 206.
+     🔥 FIX #4: Error handler 3-tier retry + /diag verdict check.
+                Deteksi verdict=throttled → warning + preview fallback.
+     🔥 FIX #5: Debug log loadedmetadata + timeupdate tiap 30s.
+     🔥 FIX #6: Buffer indicator via 'progress' event (bukan hanya
+                timeupdate).
+     🔥 FIX #7: 'stalled' + 'waiting' event → toast warning.
+     🔥 FIX #8: audio.crossOrigin = null + audio.playsInline = true.
+     🔥 FIX #9: Battery-safe probe 45s — deteksi stuck <5s → warning.
+     🔥 FIX #10: Complete init() + bootstrap (readyState aware).
 
-   Fitur tetap (dari v5.2):
-     • 9 view SPA (#/home, /search, /album/:id, /artist/:id,
-       /playlist/:id, /library, /liked, /recent, /profile)
-     • Player full song via YouTube proxy (Range 206)
-     • Metadata iTunes Search API (tanpa API Key)
-     • Lirik: backend /api/youtube/lyrics → LRCLIB → mock
-     • Context menu right-click, custom playlist persist
-     • 4 modal, keyboard shortcuts, Media Session, persistence
-     • API_OVERRIDE via window.IRGXY_BACKEND_URL
-     • resolveTrackContext() helper + playNext respect repeat='off'
-     • loadingAudio dedupe + audio error retry 1x
+   Fitur tetap v5.3:
+     • ensureAudio() DOM #spAudio, 15+ fullscreen buttons,
+       popover toggle, keyboard nav, sleep timer, share, etc.
+     • 9 view SPA, player full song, iTunes metadata, lyrics,
+       context menu, custom playlist, Media Session, persistence.
    ================================================================ */
 (function () {
   'use strict';
@@ -271,14 +258,14 @@
     initialized: false,
     lyricsRequestSeq: 0,
     sleepTimerId: null,
-    sleepEndsAt: null
+    sleepEndsAt: null,
+    _batteryProbeId: null,
+    _healthCache: { ts: 0, ok: true }
   };
 
   /* ═══════════════════════════════════════════════
-     AUDIO ELEMENT
+     AUDIO ELEMENT — v5.4
      ═══════════════════════════════════════════════ */
-  /* 🐛 FIX #1 (v5.3) — pakai DOM element #spAudio
-     (fallback new Audio() jika HTML tidak punya). */
   function ensureAudio() {
     if (State.audio) return State.audio;
 
@@ -287,24 +274,71 @@
       audio = new Audio();
       audio.id = 'spAudio';
       document.body.appendChild(audio);
+      console.warn('[Spotify] #spAudio tidak ada di DOM — fallback new Audio()');
     }
+
+    /* ✅ FIX #8 — same-origin proxy + playsinline */
     audio.preload = 'auto';
+    audio.crossOrigin = null;
+    audio.playsInline = true;
+    audio.setAttribute('playsinline', '');
     audio.volume = State.muted ? 0 : State.volume;
 
+    /* ─── timeupdate: State + UI + debug log tiap 30s ─── */
     audio.addEventListener('timeupdate', () => {
       State.progressSec = audio.currentTime || 0;
       updateProgressUI();
       if (State.lyrics.length) syncLyrics();
+
+      /* ✅ FIX #5 — debug log tiap 30s */
+      const sec = Math.floor(audio.currentTime || 0);
+      if (sec > 0 && sec % 30 === 0 && audio._lastLogSec !== sec) {
+        audio._lastLogSec = sec;
+        const b = audio.buffered;
+        console.log('[Spotify] playback:', {
+          currentTime: Number(audio.currentTime.toFixed(2)),
+          duration: isFinite(audio.duration) ? Number(audio.duration.toFixed(2)) : audio.duration,
+          buffered: (b && b.length) ? Number(b.end(b.length - 1).toFixed(2)) : 0,
+          readyState: audio.readyState,
+          networkState: audio.networkState
+        });
+      }
     });
 
+    /* ─── loadedmetadata: duration + debug log ─── */
     audio.addEventListener('loadedmetadata', () => {
       const d = audio.duration;
       State.durationSec = (isFinite(d) && d > 0)
         ? d
         : Math.max(1, (State.currentTrack?.durationMs || CONFIG.fallbackDurationMs) / 1000);
+
+      /* ✅ FIX #5 — debug log metadata */
+      console.log('[Spotify] loadedmetadata:', {
+        src: (audio.src || '').slice(0, 90),
+        duration: isFinite(d) ? Number(d.toFixed(2)) : d,
+        readyState: audio.readyState,
+        networkState: audio.networkState
+      });
+
       updateProgressUI();
     });
 
+    /* ─── progress: buffer indicator (v5.4) ─── */
+    audio.addEventListener('progress', () => {
+      const buf = $('#spNowProgressBuffer');
+      if (!buf) return;
+      const d = audio.duration;
+      if (!isFinite(d) || d <= 0) return;
+      const b = audio.buffered;
+      if (!b || !b.length) return;
+      try {
+        const end = b.end(b.length - 1);
+        const pct = Math.min(100, (end / d) * 100);
+        buf.style.width = pct + '%';
+      } catch {}
+    });
+
+    /* ─── play ─── */
     audio.addEventListener('play', () => {
       State.isPlaying = true;
       State.playStartTime = Date.now();
@@ -312,6 +346,7 @@
       updatePlayPauseUI();
     });
 
+    /* ─── pause ─── */
     audio.addEventListener('pause', () => {
       State.isPlaying = false;
       if (State.playStartTime) {
@@ -322,6 +357,7 @@
       updatePlayPauseUI();
     });
 
+    /* ─── ended ─── */
     audio.addEventListener('ended', () => {
       if (State.repeat === 'track') {
         audio.currentTime = 0;
@@ -337,30 +373,85 @@
       }
     });
 
-    audio.addEventListener('error', () => {
+    /* ─── stalled / waiting: feedback ─── */
+    audio.addEventListener('stalled', () => {
+      console.warn('[Spotify] audio STALLED — network lambat / backend throttle');
+      toast('Streaming lambat, menunggu buffer...', 'warning');
+    });
+    audio.addEventListener('waiting', () => {
+      console.warn('[Spotify] audio WAITING — buffering');
+    });
+
+    /* ─── error handler v5.4 (3-tier retry + diag) ─── */
+    audio.addEventListener('error', async () => {
       if (State.loadingAudio) return;
       const track = State.currentTrack;
       if (!track) return;
 
       if (!track._audioRetries) track._audioRetries = 0;
+      track._audioRetries++;
 
-      if (track._audioRetries < 1) {
-        track._audioRetries++;
+      console.warn('[Spotify] audio error — retry', track._audioRetries, {
+        src: (audio.src || '').slice(0, 90),
+        error: audio.error ? { code: audio.error.code, message: audio.error.message } : null
+      });
+
+      /* ── Cek /diag untuk deteksi IP throttled (retry 1 & 2) ── */
+      if (track.videoId && track._audioRetries <= 2) {
+        try {
+          const diagRes = await fetch(
+            `${CONFIG.apiBase}/api/youtube/diag?id=${encodeURIComponent(track.videoId)}`,
+            { cache: 'no-store' }
+          );
+          if (diagRes.ok) {
+            const diag = await diagRes.json();
+            console.log('[Spotify] diag verdict:', diag.verdict, diag.hint || '');
+
+            if (diag.verdict === 'throttled' || diag.verdict === 'blocked') {
+              toast('Server IP diblokir YouTube. Coba lagi nanti atau pakai jaringan lain.', 'warning');
+              if (track.previewUrl && audio.src !== track.previewUrl) {
+                track.audioUrl = track.previewUrl;
+                track.source = 'itunes-preview';
+                audio.src = track.previewUrl;
+                audio.play().catch(() => {});
+                return;
+              }
+            }
+          }
+        } catch (e) {
+          console.warn('[Spotify] diag check failed:', e.message);
+        }
+      }
+
+      /* ── Retry chain 1-2: /audio direct retry → re-resolve ── */
+      if (track._audioRetries <= 2) {
+        /* 1. Direct retry /audio?id= dengan cache-buster */
+        if (track.videoId && (audio.src || '').includes('/audio?id=')) {
+          toast('Memuat ulang audio...', 'info');
+          const retryUrl = `${CONFIG.apiBase}/api/youtube/audio?id=${encodeURIComponent(track.videoId)}&_t=${Date.now()}`;
+          audio.src = retryUrl;
+          audio.load();
+          try { await audio.play(); return; } catch {}
+        }
+
+        /* 2. Re-resolve dari /stream (dapat videoId baru) */
         track.audioUrl = null;
-        toast('Memuat ulang audio...', 'info');
+        try {
+          const newUrl = await resolveAudioForTrack(track);
+          audio.src = newUrl;
+          audio.load();
+          try { await audio.play(); return; } catch {}
+        } catch {}
+      }
 
-        resolveAudioForTrack(track).then(url => {
-          audio.src = url;
-          audio.currentTime = 0;
-          return audio.play();
-        }).then(() => {
-          State.isPlaying = true;
-          updatePlayPauseUI();
-        }).catch(() => {
-          toast('Audio gagal diputar. Coba lagu lain.', 'error');
-          State.isPlaying = false;
-          updatePlayPauseUI();
-        });
+      /* ── Tier 3: preview fallback ── */
+      if (track.previewUrl && audio.src !== track.previewUrl) {
+        track.audioUrl = track.previewUrl;
+        track.source = 'itunes-preview';
+        audio.src = track.previewUrl;
+        audio.load();
+        try { await audio.play(); } catch {}
+        toast('Fallback ke preview 30s', 'info');
         return;
       }
 
@@ -371,6 +462,28 @@
 
     State.audio = audio;
     return audio;
+  }
+
+  /* ═══════════════════════════════════════════════
+     HEALTH PRE-CHECK (v5.4)
+     ═══════════════════════════════════════════════ */
+  async function checkBackendHealth() {
+    const now = Date.now();
+    if (now - State._healthCache.ts < 60000) {
+      return State._healthCache.ok;
+    }
+    try {
+      const res = await fetch(`${CONFIG.apiBase}/api/youtube/health`, { cache: 'no-store' });
+      State._healthCache = { ts: now, ok: res.ok };
+      if (!res.ok) {
+        console.warn('[Spotify] Backend health check gagal:', res.status);
+      }
+      return res.ok;
+    } catch (e) {
+      State._healthCache = { ts: now, ok: false };
+      console.warn('[Spotify] Backend health check error:', e.message);
+      return false;
+    }
   }
 
   /* ═══════════════════════════════════════════════
@@ -456,7 +569,7 @@
   }
 
   /* ═══════════════════════════════════════════════
-     AUDIO RESOLVE (YouTube backend + iTunes fallback)
+     AUDIO RESOLVE — v5.4 (PROXY /audio?id=)
      ═══════════════════════════════════════════════ */
   function resolveAudioForTrack(track) {
     if (track.audioUrl) return Promise.resolve(track.audioUrl);
@@ -464,29 +577,84 @@
 
     track._resolvePromise = (async () => {
       const q = `${track.name} ${track.artist}`.trim();
+
+      /* ── TIER 0: /stream → build /audio?id=VIDEO_ID ── */
       try {
         const url = `${CONFIG.apiBase}/api/youtube/stream?q=${encodeURIComponent(q)}`;
-        const res = await fetch(url);
+        const res = await fetch(url, { cache: 'no-store' });
         if (res.ok) {
           const data = await res.json();
-          if (data && data.success && data.audioUrl) {
-            track.audioUrl = data.audioUrl;
-            /* 🐛 FIX #5 (v5.3) — track source info untuk badge */
-            track.source = 'youtube';
-            track.resolver = data.resolver || data.source || 'youtube';
-            track.videoId = data.videoId || '';
-            return data.audioUrl;
+
+          const vid = data && data.videoId;
+          const validVid = typeof vid === 'string' && vid.length >= 11;
+
+          if (data && data.success && validVid) {
+            /* ✅ FIX #1 — pakai PROXY, BUKAN data.audioUrl */
+            const proxyUrl = `${CONFIG.apiBase}/api/youtube/audio?id=${encodeURIComponent(vid)}`;
+            track.audioUrl = proxyUrl;
+
+            /* ✅ FIX #2 — metadata sinkron */
+            track.videoId   = vid;
+            track.source    = data.source || 'youtube';
+            track.resolver  = data.resolver || data.source || 'innertube';
+            track.itag      = data.itag;
+            track.client    = data.client;
+            track._audioRetries = 0;
+
+            if (data.duration && data.duration > 0) {
+              track.durationMs = Math.round(data.duration * 1000);
+            }
+            if (data.artwork)   track.artwork   = data.artwork;
+            if (data.thumbnail) track.thumbnail = data.thumbnail;
+
+            console.log('[Spotify] ✓ Resolved via /audio proxy:', proxyUrl, {
+              videoId: vid,
+              duration: data.duration,
+              itag: data.itag,
+              source: data.source,
+              resolver: data.resolver
+            });
+            return proxyUrl;
+          }
+          console.warn('[Spotify] /stream OK tapi videoId invalid:', {
+            vid, keys: Object.keys(data || {})
+          });
+        } else {
+          console.warn('[Spotify] /stream HTTP', res.status);
+        }
+      } catch (e) {
+        console.warn('[Spotify] /stream fetch error:', e.message);
+      }
+
+      /* ── TIER 1: /stream?force=1 → direct audioUrl (last resort) ── */
+      try {
+        const url2 = `${CONFIG.apiBase}/api/youtube/stream?q=${encodeURIComponent(q)}&force=1`;
+        const res2 = await fetch(url2, { cache: 'no-store' });
+        if (res2.ok) {
+          const d = await res2.json();
+          if (d && d.success && d.audioUrl) {
+            track.audioUrl = d.audioUrl;
+            track.source = 'youtube-direct';
+            track.videoId = d.videoId || '';
+            if (d.duration && d.duration > 0) {
+              track.durationMs = Math.round(d.duration * 1000);
+            }
+            console.warn('[Spotify] ⚠ Fallback DIRECT audioUrl (kemungkinan throttle ~60s)');
+            return d.audioUrl;
           }
         }
       } catch (e) {
-        console.warn('[Spotify] YouTube resolve gagal:', e.message);
+        console.warn('[Spotify] force=1 failed:', e.message);
       }
 
+      /* ── TIER 2: iTunes preview 30s (last resort) ── */
       if (track.previewUrl) {
         track.audioUrl = track.previewUrl;
         track.source = 'itunes-preview';
+        console.warn('[Spotify] ⚠ Fallback previewUrl (30s only)');
         return track.previewUrl;
       }
+
       throw new Error('Audio tidak tersedia untuk lagu ini');
     })().finally(() => {
       track._resolvePromise = null;
@@ -805,7 +973,7 @@
   }
 
   /* ═══════════════════════════════════════════════
-     SLEEP TIMER (v5.3 NEW)
+     SLEEP TIMER
      ═══════════════════════════════════════════════ */
   function setSleepTimer(minutes) {
     clearSleepTimer();
@@ -848,7 +1016,7 @@
   }
 
   /* ═══════════════════════════════════════════════
-     SHARE (v5.3 NEW)
+     SHARE
      ═══════════════════════════════════════════════ */
   async function shareCurrentTrack() {
     const t = State.currentTrack;
@@ -875,7 +1043,7 @@
   }
 
   /* ═══════════════════════════════════════════════
-     BROWSER FULLSCREEN (v5.3 NEW)
+     BROWSER FULLSCREEN
      ═══════════════════════════════════════════════ */
   function toggleBrowserFullscreen() {
     const isFs = !!document.fullscreenElement;
@@ -895,7 +1063,7 @@
   }
 
   /* ═══════════════════════════════════════════════
-     LYRICS TOGGLE FULLSCREEN (v5.3 NEW)
+     LYRICS TOGGLE FULLSCREEN
      ═══════════════════════════════════════════════ */
   function toggleFullscreenLyrics() {
     const lyrics = $('#spNowLyrics');
@@ -916,7 +1084,7 @@
   }
 
   /* ═══════════════════════════════════════════════
-     POPOVER TOGGLE (v5.3 NEW)
+     POPOVER TOGGLE
      ═══════════════════════════════════════════════ */
   function togglePopover(id) {
     const pop = document.getElementById(id);
@@ -948,7 +1116,7 @@
   }
 
   /* ═══════════════════════════════════════════════
-     PLAYBACK
+     PLAYBACK — v5.4
      ═══════════════════════════════════════════════ */
   async function playTrack(track, contextTracks = null) {
     if (!track) { toast('Lagu tidak valid', 'error'); return; }
@@ -975,9 +1143,11 @@
       }
       State.currentTracks = State.queue.slice();
 
+      /* ✅ FIX #3 — set src + explicit load() → force Range 206 */
       audio.src = audioUrl;
-      audio.currentTime = 0;
       audio.volume = State.muted ? 0 : State.volume;
+      audio.load();
+      audio.currentTime = 0;
       if (!track._audioRetries) track._audioRetries = 0;
 
       await audio.play();
@@ -1003,6 +1173,18 @@
       }
 
       if (!State.settings.autoplay) audio.pause();
+
+      /* ✅ FIX #9 — battery-safe probe: deteksi stuck <5s setelah 45s */
+      if (State._batteryProbeId) clearTimeout(State._batteryProbeId);
+      State._batteryProbeId = setTimeout(() => {
+        const a = State.audio;
+        if (a && State.isPlaying && a.currentTime < 5 &&
+            (a.src || '').includes('/audio?id=')) {
+          console.warn('[Spotify] ⚠ Stuck <5s setelah 45s — kemungkinan IP throttled atau visitor expired');
+          toast('Streaming lambat. Coba skip atau cek /diag.', 'warning');
+        }
+      }, 45000);
+
     } catch (err) {
       console.error('[Spotify] Play error:', err);
       if (track) track.audioUrl = null;
@@ -1146,7 +1328,7 @@
     const durText = formatTime(State.durationSec * 1000);
     const valText = `${curText} dari ${durText}`;
 
-    // Player bar
+    /* Player bar */
     const fill = $('#spProgressFill');
     const handle = $('#spProgressHandle');
     if (fill) fill.style.width = pct + '%';
@@ -1161,7 +1343,7 @@
       track.setAttribute('aria-valuetext', valText);
     }
 
-    // Fullscreen mirror
+    /* Fullscreen mirror */
     const nowFill = $('#spNowProgressFill');
     const nowThumb = $('#spNowProgressThumb');
     if (nowFill) nowFill.style.width = pct + '%';
@@ -1176,7 +1358,7 @@
       nowTrack.setAttribute('aria-valuetext', valText);
     }
 
-    // Buffer indicator (fullscreen)
+    /* Buffer indicator (fullscreen) — fallback update */
     const buf = $('#spNowProgressBuffer');
     if (buf && State.audio && State.audio.buffered && State.audio.buffered.length) {
       try {
@@ -1256,12 +1438,11 @@
     $$('.sp-track').forEach(el => el.classList.toggle('playing', el.dataset.trackId === t.id));
   }
 
-  /* 🐛 FIX #5 (v5.3) — badge "Publik • Full Song" show jika YouTube */
   function updateBadgeUI() {
     const badge = $('#spNowBadge');
     if (!badge) return;
     const t = State.currentTrack;
-    if (t && t.source === 'youtube') {
+    if (t && (t.source === 'youtube' || t.source === 'youtube-direct')) {
       badge.hidden = false;
     } else {
       badge.hidden = true;
@@ -1332,7 +1513,6 @@
     const icon = (State.muted || State.volume === 0) ? 'fa-volume-mute'
       : State.volume < 0.4 ? 'fa-volume-down' : 'fa-volume-up';
 
-    // Player bar
     const fill = $('#spVolumeFill');
     if (fill) fill.style.width = pct + '%';
     const track = $('#spVolumeTrack');
@@ -1343,7 +1523,6 @@
       btn.setAttribute('aria-label', State.muted ? 'Aktifkan suara' : 'Bisukan');
     }
 
-    // Fullscreen mirror
     const nowFill = $('#spNowVolumeFill');
     const nowThumb = $('#spNowVolumeThumb');
     if (nowFill) nowFill.style.width = pct + '%';
@@ -1354,8 +1533,6 @@
     if (nowIcon) nowIcon.className = `fas ${icon}`;
   }
 
-  /* 🐛 FIX #4 (v5.3) — 1 helper untuk sync fullscreen state.
-     Dipanggil setelah updateNowPlayingUI / playTrack / toggle. */
   function updateFullscreenUI() {
     updatePlayPauseUI();
     updateProgressUI();
@@ -1397,7 +1574,6 @@
     if (numEl) numEl.textContent = index + 1;
     const img = row.querySelector('.sp-track-img img');
     if (img) {
-      /* 🐛 FIX #6 (v5.3) — jangan set src kosong */
       if (track.artworkSmall) {
         img.src = track.artworkSmall;
         attachImgFallback(img, 'fa-music');
@@ -1463,7 +1639,6 @@
         card.setAttribute('aria-label', `Putar ${item.name} oleh ${item.artist}`);
         const img = card.querySelector('.sp-card-img-wrap img');
         if (img) {
-          /* 🐛 FIX #6 — no empty src */
           if (item.artwork) {
             img.src = item.artwork;
             attachImgFallback(img, 'fa-music');
@@ -2489,7 +2664,6 @@
       hideContextMenu();
     }
 
-    /* Click outside popover closes them (v5.3) */
     if (!e.target.closest('.sp-now-popover') &&
         !e.target.closest('#spNowSleepTimer') &&
         !e.target.closest('#spNowDevice') &&
@@ -2627,7 +2801,6 @@
     document.addEventListener('touchend', up);
   }
 
-  /* 🐛 FIX #7 (v5.3) — keyboard handler untuk slider (Arrow/Home/End) */
   function bindRangeKeyboard(el, onDelta) {
     if (!el) return;
     el.addEventListener('keydown', (e) => {
@@ -2659,7 +2832,7 @@
       showContextMenu(e.clientX, e.clientY, trackId);
     });
 
-    /* ─── PLAYER BAR (existing) ─── */
+    /* ─── PLAYER BAR ─── */
     $('#spPlayPause')?.addEventListener('click', togglePlay);
     $('#spNext')?.addEventListener('click', playNext);
     $('#spPrev')?.addEventListener('click', playPrev);
@@ -2893,7 +3066,7 @@
       }
     });
 
-    /* ─── RANGE INTERACTIONS — player bar ─── */
+    /* ─── RANGE INTERACTIONS ─── */
     bindRangeInteraction($('#spProgressTrack'), (pct) => {
       const dur = (isFinite(State.audio?.duration) && State.audio.duration > 0) ? State.audio.duration : State.durationSec;
       seekTo(pct * dur);
@@ -2903,8 +3076,6 @@
       LS.set(KEYS.muted, false);
       setVolume(pct);
     });
-
-    /* ─── RANGE INTERACTIONS — fullscreen (v5.3 NEW) ─── */
     bindRangeInteraction($('#spNowProgressTrack'), (pct) => {
       const dur = (isFinite(State.audio?.duration) && State.audio.duration > 0) ? State.audio.duration : State.durationSec;
       seekTo(pct * dur);
@@ -2915,7 +3086,6 @@
       setVolume(pct);
     });
 
-    /* ─── RANGE KEYBOARD — player bar (v5.3 NEW) ─── */
     bindRangeKeyboard($('#spProgressTrack'), (delta) => {
       const dur = State.durationSec || 0;
       if (!dur) return;
@@ -2928,8 +3098,6 @@
       else if (delta === 'min') setVolume(0);
       else setVolumeBy(delta * 0.05);
     });
-
-    /* ─── RANGE KEYBOARD — fullscreen (v5.3 NEW) ─── */
     bindRangeKeyboard($('#spNowProgressTrack'), (delta) => {
       const dur = State.durationSec || 0;
       if (!dur) return;
@@ -2943,7 +3111,7 @@
       else setVolumeBy(delta * 0.05);
     });
 
-    /* ─── FULLSCREEN CONTROLS (v5.3 NEW) ─── */
+    /* ─── FULLSCREEN CONTROLS ─── */
     $('#spNowPlayPause')?.addEventListener('click', togglePlay);
     $('#spNowNext')?.addEventListener('click', playNext);
     $('#spNowPrev')?.addEventListener('click', playPrev);
@@ -2973,7 +3141,6 @@
     });
     $('#spNowMore')?.addEventListener('click', () => togglePopover('spNowMorePopover'));
 
-    /* Popover items — sleep timer */
     $$('.sp-now-popover-item[data-sleep-min]').forEach(btn => {
       btn.addEventListener('click', () => {
         const mins = parseInt(btn.dataset.sleepMin, 10) || 0;
@@ -2982,7 +3149,6 @@
       });
     });
 
-    /* Popover items — device picker */
     $$('.sp-now-popover-item[data-device]').forEach(btn => {
       btn.addEventListener('click', () => {
         toast('Audio via HTML5 + YouTube proxy', 'info');
@@ -2990,7 +3156,6 @@
       });
     });
 
-    /* Popover items — more options */
     $('#spNowMoreAddPlaylist')?.addEventListener('click', () => {
       closeAllPopovers();
       if (!State.currentTrack) return;
@@ -3013,7 +3178,6 @@
       toast(info.replace(/\n/g, ' • '), 'info');
     });
 
-    /* Browser fullscreen state change */
     document.addEventListener('fullscreenchange', syncBrowserFullscreenUI);
 
     /* ─── KEYBOARD SHORTCUTS ─── */
@@ -3021,7 +3185,6 @@
       const tag = e.target.tagName;
       const inInput = tag === 'INPUT' || tag === 'TEXTAREA' || e.target.isContentEditable;
 
-      /* 🐛 FIX #7 (v5.3) — Enter/Space untuk track/card keyboard nav */
       if ((e.key === 'Enter' || e.key === ' ') && !inInput) {
         const row = e.target.closest('.sp-track');
         const card = e.target.closest('.sp-card');
@@ -3157,69 +3320,63 @@
   }
 
   /* ═══════════════════════════════════════════════
-     INIT
+     INIT — v5.4 COMPLETE
      ═══════════════════════════════════════════════ */
   async function init() {
     if (State.initialized) return;
     State.initialized = true;
-    console.log('🎵 Spotify module v5.3 — initializing...');
 
-    loadPersistedState();
-    ensureAudio();
+    console.log('🎵 Spotify module v5.4 — initializing...');
 
-    const loginBtn = $('#spLoginBtn');
-    if (loginBtn) loginBtn.hidden = true;
-    const userTopbar = $('#spUserTopbar');
-    if (userTopbar) userTopbar.hidden = true;
+    try {
+      /* 1. Load persisted state */
+      loadPersistedState();
 
-    const userName = $('#spUserName');
-    if (userName) userName.textContent = State.profile.name || 'Pengguna';
-    const userStatus = $('#spUserStatus');
-    if (userStatus) userStatus.textContent = State.profile.type === 'Free' ? 'Mode Publik' : State.profile.type;
+      /* 2. Ensure audio element (idempotent) */
+      const audio = ensureAudio();
+      console.log('[Spotify] Audio element ready:', {
+        tag: audio.tagName,
+        id: audio.id,
+        preload: audio.preload,
+        playsInline: audio.playsInline,
+        crossOrigin: audio.crossOrigin
+      });
 
-    syncSidebarAvatar();
-    renderSidebarPlaylists();
-    bindEvents();
+      /* 3. Bind all events */
+      bindEvents();
 
-    /* Sync initial state */
-    updateVolumeUI();
-    updateShuffleUI();
-    updateRepeatUI();
-    updatePlayPauseUI();
-    updateSleepTimerUI();
-    updateFullscreenUI();
+      /* 4. Sync initial UI state */
+      audio.volume = State.muted ? 0 : State.volume;
+      updateVolumeUI();
+      updateShuffleUI();
+      updateRepeatUI();
+      updatePlayPauseUI();
+      updateProgressUI();
 
-    if (!location.hash) location.hash = '#/home';
-    await navigate();
+      /* 5. Sidebar + avatar */
+      renderSidebarPlaylists();
+      syncSidebarAvatar();
 
-    console.log('✅ Spotify module v5.3 ready');
+      /* 6. Backend health pre-check (non-blocking) */
+      checkBackendHealth().then(ok => {
+        if (!ok) {
+          console.warn('[Spotify] ⚠ Backend health check failed — playback may not work');
+        } else {
+          console.log('[Spotify] ✓ Backend health OK');
+        }
+      });
+
+      /* 7. Load initial view from hash */
+      await navigate();
+
+      console.log('🎵 Spotify module v5.4 — READY');
+    } catch (e) {
+      console.error('[Spotify] Init error:', e);
+    }
   }
 
   /* ═══════════════════════════════════════════════
-     PUBLIC API (debug)
-     ═══════════════════════════════════════════════ */
-  window.SpotifyApp = {
-    version: '5.3-full',
-    state: State,
-    config: CONFIG,
-    play: playTrack,
-    toggle: togglePlay,
-    next: playNext,
-    prev: playPrev,
-    like: toggleLike,
-    navigate,
-    showContextMenu,
-    hideContextMenu,
-    seekTo,
-    seekBy,
-    setVolume,
-    toggleFullscreen: toggleBrowserFullscreen,
-    setSleepTimer,
-    shareCurrentTrack
-  };
-
-  /* ═══════════════════════════════════════════════
-     BOOT
+     BOOTSTRAP
      ═══════════════════════════════════════════════ */
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', init);
@@ -3227,10 +3384,4 @@
     init();
   }
 
-  window.addEventListener('beforeunload', () => {
-    if (State.audio) {
-      try { State.audio.pause(); } catch {}
-    }
-    clearSleepTimer();
-  });
 })();
