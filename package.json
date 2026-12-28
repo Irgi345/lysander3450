@@ -1,9 +1,20 @@
 {
   "name": "am-neo",
-  "version": "1.0.0",
+  "version": "2.1.0",
+  "description": "IRGXYMODS — Alight Motion Portal + Spotify Clone dengan YouTube full-song streaming (VISIONOS InnerTube Tier 0 + yt-dlp fallback Tier 1)",
+  "private": true,
+  "type": "commonjs",
   "main": "server.js",
+  "engines": {
+    "node": ">=18.0.0"
+  },
   "scripts": {
-    "start": "node server.js"
+    "start": "node server.js",
+    "dev": "NODE_ENV=development node server.js",
+    "start:prod": "NODE_ENV=production node server.js",
+    "verify": "node -e \"let bad=0;['./lib/visitor','./lib/innertube','./lib/stream','./app/api/youtube/route','./app/api/route','./server'].forEach(p=>{try{require(p);console.log('✓',p)}catch(e){bad++;console.log('✗',p,'—',e.message)}});process.exit(bad?1:0)\"",
+    "check:ytdlp": "yt-dlp --version 2>&1 || echo 'yt-dlp tidak terpasang — Spotify akan memakai VISIONOS saja; pasang: pip install -U yt-dlp'",
+    "check:node": "node -e \"console.log('node', process.version, '| platform', process.platform, '| arch', process.arch)\""
   },
   "dependencies": {
     "axios": "^1.7.9",
