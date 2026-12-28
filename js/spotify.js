@@ -1,33 +1,33 @@
 /* ================================================================
-   IRGXYMODS — SPOTIFY CLONE (spotify.js v5.2)
+   IRGXYMODS — SPOTIFY CLONE (spotify.js v5.3)
    Path   : js/spotify.js
-   Match  : html/spotify.html v4 + css/spotify.css v4.1
-            + app/api/youtube/route.js v5.1 + server.js v2
+   Match  : html/spotify.html v4.1.1 + css/spotify.css v4.3
+            + app/api/youtube/route.js v6.2 + server.js v2.1
 
-   CHANGELOG v5.2 (patch dari v5.1):
-     🐛 FIX #1: API_OVERRIDE baca window.IRGXY_BACKEND_URL
-                (set dari js/main.js) sebelum placeholder.
-     🐛 FIX #2: playNext() respect repeat='off' — stop di
-                track terakhir, tidak wrap-around.
-     🐛 FIX #3: handleGlobalClick() deteksi context dari
-                parent .sp-tracklist / #spQueueDrawer /
-                .sp-card-grid → queue akurat per view.
-     🐛 FIX #4: renderQueue() hapus addEventListener
-                langsung — andalkan handleGlobalClick +
-                deteksi #spQueueDrawer → tidak double-play.
-     🐛 FIX #5: syncLyrics() pakai getBoundingClientRect
-                (bukan offsetTop) → auto-scroll akurat.
-     🐛 FIX #6: Audio error handler retry 1× dengan URL
-                fresh — expired URL auto-recover.
-     🐛 FIX #7: playTrack catch clear track.audioUrl
-                → bad URL tidak ter-cache permanen.
-     🐛 FIX #8: resolveAudioForTrack dedupe concurrent
-                calls via track._resolvePromise.
-     ✨ MINOR #1: togglePlay fallback → recentTracks →
-                  likedTracks (bukan trackCache arbitrary).
-     ✨ MINOR #2: Context menu close saat klik track.
+   CHANGELOG v5.3 (dari v5.2):
+     🐛 FIX #1: ensureAudio() pakai DOM element #spAudio (fallback
+                new Audio()) → Range 206 inspectable, playsinline.
+     🐛 FIX #2: bind 15+ tombol fullscreen (play/pause/next/prev/
+                shuffle/repeat/like/add-playlist/volume/progress/
+                sleep-timer/share/device/queue/more/lyrics-toggle/
+                browser-fullscreen).
+     🐛 FIX #3: popover toggle (sleep/device/more) + click-outside
+                close + aria-expanded sync.
+     🐛 FIX #4: semua updateXxxUI() sync ke fullscreen IDs +
+                aria-pressed + aria-valuenow + aria-valuetext.
+     🐛 FIX #5: #spNowBadge show if track.source === 'youtube'.
+                resolveAudioForTrack set track.source/resolver/videoId.
+     🐛 FIX #6: renderCardGrid — TIDAK set img.src='' saat artwork
+                kosong (cegah request ke origin sendiri).
+     🐛 FIX #7: keyboard nav untuk .sp-track & .sp-card (Enter/Space
+                pada role="button" tabindex="0") + slider Arrow keys.
+     🐛 FIX #8: sleep timer, share (navigator.share → clipboard →
+                prompt), browser fullscreen API, lyrics toggle.
+     ✨ NEW:    updateFullscreenUI() helper — 1 call sync semua.
+     ✨ NEW:    #spNowQueue → toggle queue drawer (sama seperti #spQueueBtn).
+     ✨ NEW:    #spNowMoreInfo → toast info lagu + videoId/resolver.
 
-   Fitur tetap (tidak berubah dari v5.1):
+   Fitur tetap (dari v5.2):
      • 9 view SPA (#/home, /search, /album/:id, /artist/:id,
        /playlist/:id, /library, /liked, /recent, /profile)
      • Player full song via YouTube proxy (Range 206)
@@ -35,6 +35,9 @@
      • Lirik: backend /api/youtube/lyrics → LRCLIB → mock
      • Context menu right-click, custom playlist persist
      • 4 modal, keyboard shortcuts, Media Session, persistence
+     • API_OVERRIDE via window.IRGXY_BACKEND_URL
+     • resolveTrackContext() helper + playNext respect repeat='off'
+     • loadingAudio dedupe + audio error retry 1x
    ================================================================ */
 (function () {
   'use strict';
@@ -48,12 +51,9 @@
   /* ═══════════════════════════════════════════════
      CONFIG
      ═══════════════════════════════════════════════ */
-  /* 🐛 FIX #1 (v5.2) — baca window.IRGXY_BACKEND_URL dulu.
-     Placeholder 'YOUR_BACKEND_URL_HERE' → same-origin. */
   const API_OVERRIDE_RAW = (typeof window !== 'undefined' && window.IRGXY_BACKEND_URL)
     ? String(window.IRGXY_BACKEND_URL).replace(/\/+$/, '')
     : 'YOUR_BACKEND_URL_HERE';
-
   const API_OVERRIDE = API_OVERRIDE_RAW === 'YOUR_BACKEND_URL_HERE' ? '' : API_OVERRIDE_RAW;
 
   const CONFIG = {
@@ -269,16 +269,25 @@
     pendingTrackForPlaylist: null,
     _pendingAutoPlay: null,
     initialized: false,
-    lyricsRequestSeq: 0
+    lyricsRequestSeq: 0,
+    sleepTimerId: null,
+    sleepEndsAt: null
   };
 
   /* ═══════════════════════════════════════════════
      AUDIO ELEMENT
      ═══════════════════════════════════════════════ */
+  /* 🐛 FIX #1 (v5.3) — pakai DOM element #spAudio
+     (fallback new Audio() jika HTML tidak punya). */
   function ensureAudio() {
     if (State.audio) return State.audio;
 
-    const audio = new Audio();
+    let audio = document.getElementById('spAudio');
+    if (!audio) {
+      audio = new Audio();
+      audio.id = 'spAudio';
+      document.body.appendChild(audio);
+    }
     audio.preload = 'auto';
     audio.volume = State.muted ? 0 : State.volume;
 
@@ -299,7 +308,6 @@
     audio.addEventListener('play', () => {
       State.isPlaying = true;
       State.playStartTime = Date.now();
-      /* Reset retry counter saat playback sukses */
       if (State.currentTrack) State.currentTrack._audioRetries = 0;
       updatePlayPauseUI();
     });
@@ -322,7 +330,6 @@
       }
       State.isPlaying = false;
       updatePlayPauseUI();
-      /* Auto-advance — playNext() sendiri yang decide stop vs continue */
       if (State.repeat === 'context') {
         playNext();
       } else if (State.queue.length > 1 && State.queueIndex < State.queue.length - 1) {
@@ -330,8 +337,6 @@
       }
     });
 
-    /* 🐛 FIX #6 (v5.2) — retry 1× dengan URL fresh saat audio error.
-       Sebab: URL yt-dlp bisa expired saat mid-playback (~25 menit). */
     audio.addEventListener('error', () => {
       if (State.loadingAudio) return;
       const track = State.currentTrack;
@@ -341,7 +346,7 @@
 
       if (track._audioRetries < 1) {
         track._audioRetries++;
-        track.audioUrl = null; // clear cache → re-resolve
+        track.audioUrl = null;
         toast('Memuat ulang audio...', 'info');
 
         resolveAudioForTrack(track).then(url => {
@@ -408,6 +413,9 @@
       previewUrl: item.previewUrl || '',
       durationMs: item.trackTimeMillis || CONFIG.fallbackDurationMs,
       audioUrl: null,
+      source: null,
+      resolver: null,
+      videoId: null,
       uri: item.trackViewUrl || ''
     };
     State.trackCache.set(id, track);
@@ -450,9 +458,6 @@
   /* ═══════════════════════════════════════════════
      AUDIO RESOLVE (YouTube backend + iTunes fallback)
      ═══════════════════════════════════════════════ */
-  /* 🐛 FIX #8 (v5.2) — dedupe concurrent resolve via
-     track._resolvePromise. Cegah 2× yt-dlp call saat
-     user klik cepat. */
   function resolveAudioForTrack(track) {
     if (track.audioUrl) return Promise.resolve(track.audioUrl);
     if (track._resolvePromise) return track._resolvePromise;
@@ -466,6 +471,10 @@
           const data = await res.json();
           if (data && data.success && data.audioUrl) {
             track.audioUrl = data.audioUrl;
+            /* 🐛 FIX #5 (v5.3) — track source info untuk badge */
+            track.source = 'youtube';
+            track.resolver = data.resolver || data.source || 'youtube';
+            track.videoId = data.videoId || '';
             return data.audioUrl;
           }
         }
@@ -473,9 +482,9 @@
         console.warn('[Spotify] YouTube resolve gagal:', e.message);
       }
 
-      // Fallback: iTunes preview (30s)
       if (track.previewUrl) {
         track.audioUrl = track.previewUrl;
+        track.source = 'itunes-preview';
         return track.previewUrl;
       }
       throw new Error('Audio tidak tersedia untuk lagu ini');
@@ -591,9 +600,6 @@
     syncLyrics();
   }
 
-  /* 🐛 FIX #5 (v5.2) — pakai getBoundingClientRect untuk
-     hitung offset relatif scroller (bukan offsetTop yang
-     tergantung positioned ancestor). */
   function syncLyrics() {
     const container = $('#spLyricsLines');
     if (!container || !State.lyrics.length) return;
@@ -616,7 +622,6 @@
       const target = lines[activeIdx];
       const scroller = container.closest('.sp-now-lyrics') || container.parentElement || container;
 
-      /* Hitung posisi target relatif terhadap scroller */
       const targetRect = target.getBoundingClientRect();
       const scrollerRect = scroller.getBoundingClientRect();
       const targetTopInScroller = (targetRect.top - scrollerRect.top) + scroller.scrollTop;
@@ -667,6 +672,7 @@
       if (!btn) return;
       const liked = State.likedIds.has(id);
       btn.classList.toggle('liked', liked);
+      btn.setAttribute('aria-pressed', liked ? 'true' : 'false');
       const icon = btn.querySelector('i');
       if (icon) icon.className = liked ? 'fas fa-heart' : 'far fa-heart';
     });
@@ -755,9 +761,7 @@
     State.customPlaylists = State.customPlaylists.map(pl => {
       if (!Array.isArray(pl.tracks)) {
         if (Array.isArray(pl.trackIds)) {
-          pl.tracks = pl.trackIds
-            .map(id => State.trackCache.get(id))
-            .filter(Boolean);
+          pl.tracks = pl.trackIds.map(id => State.trackCache.get(id)).filter(Boolean);
         } else {
           pl.tracks = [];
         }
@@ -801,12 +805,153 @@
   }
 
   /* ═══════════════════════════════════════════════
+     SLEEP TIMER (v5.3 NEW)
+     ═══════════════════════════════════════════════ */
+  function setSleepTimer(minutes) {
+    clearSleepTimer();
+    if (!minutes || minutes <= 0) {
+      toast('Timer tidur dimatikan', 'info');
+      updateSleepTimerUI();
+      return;
+    }
+    State.sleepEndsAt = Date.now() + minutes * 60000;
+    State.sleepTimerId = setTimeout(() => {
+      const audio = ensureAudio();
+      try { audio.pause(); } catch {}
+      toast('Timer tidur: musik dijeda', 'info');
+      State.sleepEndsAt = null;
+      State.sleepTimerId = null;
+      updateSleepTimerUI();
+    }, minutes * 60000);
+    toast(`Timer tidur ${minutes} menit`, 'success');
+    updateSleepTimerUI();
+  }
+
+  function clearSleepTimer() {
+    if (State.sleepTimerId) {
+      clearTimeout(State.sleepTimerId);
+      State.sleepTimerId = null;
+    }
+    State.sleepEndsAt = null;
+  }
+
+  function updateSleepTimerUI() {
+    const btn = $('#spNowSleepTimer');
+    if (!btn) return;
+    if (State.sleepTimerId) {
+      btn.classList.add('active');
+      btn.setAttribute('aria-label', 'Timer tidur aktif');
+    } else {
+      btn.classList.remove('active');
+      btn.setAttribute('aria-label', 'Timer tidur');
+    }
+  }
+
+  /* ═══════════════════════════════════════════════
+     SHARE (v5.3 NEW)
+     ═══════════════════════════════════════════════ */
+  async function shareCurrentTrack() {
+    const t = State.currentTrack;
+    if (!t) { toast('Belum ada lagu', 'info'); return; }
+    const text = `${t.name} — ${t.artist}`;
+    const url = t.uri || `${window.location.origin}/html/spotify.html#/track/${t.id}`;
+
+    if (navigator.share) {
+      try {
+        await navigator.share({ title: t.name, text, url });
+        toast('Lagu dibagikan', 'success');
+        return;
+      } catch (e) {
+        if (e && e.name === 'AbortError') return;
+      }
+    }
+
+    const ok = await copyToClipboard(`${text}\n${url}`);
+    if (ok) {
+      toast('Link disalin ke clipboard', 'success');
+    } else {
+      try { window.prompt('Salin link:', url); } catch {}
+    }
+  }
+
+  /* ═══════════════════════════════════════════════
+     BROWSER FULLSCREEN (v5.3 NEW)
+     ═══════════════════════════════════════════════ */
+  function toggleBrowserFullscreen() {
+    const isFs = !!document.fullscreenElement;
+    if (isFs) {
+      (document.exitFullscreen?.() || Promise.resolve()).catch(() => {});
+    } else {
+      (document.documentElement.requestFullscreen?.() || Promise.resolve()).catch(() => {});
+    }
+  }
+
+  function syncBrowserFullscreenUI() {
+    const btn = $('#spNowFullscreenToggle');
+    if (!btn) return;
+    const isFs = !!document.fullscreenElement;
+    btn.innerHTML = isFs ? '<i class="fas fa-compress"></i>' : '<i class="fas fa-expand"></i>';
+    btn.setAttribute('aria-label', isFs ? 'Keluar dari layar penuh browser' : 'Masuk ke layar penuh browser');
+  }
+
+  /* ═══════════════════════════════════════════════
+     LYRICS TOGGLE FULLSCREEN (v5.3 NEW)
+     ═══════════════════════════════════════════════ */
+  function toggleFullscreenLyrics() {
+    const lyrics = $('#spNowLyrics');
+    const btn = $('#spNowLyricsToggle');
+    if (!lyrics) return;
+    const isHidden = lyrics.style.display === 'none' || lyrics.hidden;
+    if (isHidden) {
+      lyrics.style.display = '';
+      lyrics.hidden = false;
+    } else {
+      lyrics.style.display = 'none';
+    }
+    const showing = !isHidden;
+    if (btn) {
+      btn.setAttribute('aria-pressed', showing ? 'true' : 'false');
+      btn.classList.toggle('active', showing);
+    }
+  }
+
+  /* ═══════════════════════════════════════════════
+     POPOVER TOGGLE (v5.3 NEW)
+     ═══════════════════════════════════════════════ */
+  function togglePopover(id) {
+    const pop = document.getElementById(id);
+    if (!pop) return;
+    const wasHidden = pop.hidden;
+    $$('.sp-now-popover').forEach(p => { if (p.id !== id) p.hidden = true; });
+    pop.hidden = !wasHidden;
+
+    const triggerMap = {
+      'spNowSleepPopover': 'spNowSleepTimer',
+      'spNowDevicePopover': 'spNowDevice',
+      'spNowMorePopover': 'spNowMore'
+    };
+    Object.entries(triggerMap).forEach(([popId, btnId]) => {
+      const btn = document.getElementById(btnId);
+      if (btn) {
+        const open = popId === id && !pop.hidden;
+        btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+      }
+    });
+  }
+
+  function closeAllPopovers() {
+    $$('.sp-now-popover').forEach(p => { p.hidden = true; });
+    ['spNowSleepTimer', 'spNowDevice', 'spNowMore'].forEach(id => {
+      const btn = document.getElementById(id);
+      if (btn) btn.setAttribute('aria-expanded', 'false');
+    });
+  }
+
+  /* ═══════════════════════════════════════════════
      PLAYBACK
      ═══════════════════════════════════════════════ */
   async function playTrack(track, contextTracks = null) {
     if (!track) { toast('Lagu tidak valid', 'error'); return; }
-
-    /* Cegah duplicate playTrack saat track sama masih loading */
     if (State.loadingAudio === track.id) return;
 
     const audio = ensureAudio();
@@ -839,13 +984,13 @@
       State.isPlaying = true;
       updatePlayPauseUI();
       updateNowPlayingUI();
+      updateFullscreenUI();
       recordRecentTrack(track);
       updateMediaSession(track);
       renderQueueIfOpen();
 
       if (prevTrackId !== track.id) notifyTrackChange(track);
 
-      // Lyrics — anti race condition
       State.lyricsTrackId = track.id;
       State.lyrics = [];
       State.lyricsRequestSeq += 1;
@@ -860,7 +1005,6 @@
       if (!State.settings.autoplay) audio.pause();
     } catch (err) {
       console.error('[Spotify] Play error:', err);
-      /* 🐛 FIX #7 (v5.2) — clear bad URL cache agar retry sukses */
       if (track) track.audioUrl = null;
       toast('Gagal memutar: ' + err.message, 'error');
       State.isPlaying = false;
@@ -873,8 +1017,6 @@
   function togglePlay() {
     const audio = ensureAudio();
     if (!State.currentTrack) {
-      /* ✨ MINOR #1 (v5.2) — fallback chain: currentTracks →
-         recentTracks → likedTracks (bukan trackCache arbitrary). */
       let first = null;
       let ctx = [];
       if (State.currentTracks.length) {
@@ -903,7 +1045,6 @@
     }
   }
 
-  /* 🐛 FIX #2 (v5.2) — respect repeat='off' saat di track terakhir */
   function playNext() {
     if (!State.queue.length) return;
 
@@ -917,9 +1058,8 @@
       newIndex = State.queueIndex + 1;
       if (newIndex >= State.queue.length) {
         if (State.repeat === 'context') {
-          newIndex = 0; // loop ke awal
+          newIndex = 0;
         } else {
-          // repeat='off' → stop di akhir queue
           State.isPlaying = false;
           updatePlayPauseUI();
           return;
@@ -956,12 +1096,20 @@
     } catch {}
   }
 
+  function seekBy(delta) {
+    seekTo(State.progressSec + delta);
+  }
+
   function setVolume(v) {
     State.volume = Math.max(0, Math.min(1, Number(v) || 0));
     LS.set(KEYS.volume, State.volume);
     const audio = ensureAudio();
     audio.volume = State.muted ? 0 : State.volume;
     updateVolumeUI();
+  }
+
+  function setVolumeBy(delta) {
+    setVolume(State.volume + delta);
   }
 
   function toggleMute() {
@@ -987,27 +1135,81 @@
   }
 
   /* ═══════════════════════════════════════════════
-     UI UPDATERS
+     UI UPDATERS — SYNCHRONIZED BAR + FULLSCREEN
      ═══════════════════════════════════════════════ */
   function updateProgressUI() {
     const pct = State.durationSec
       ? Math.min(100, Math.max(0, (State.progressSec / State.durationSec) * 100))
       : 0;
+
+    const curText = formatTime(State.progressSec * 1000);
+    const durText = formatTime(State.durationSec * 1000);
+    const valText = `${curText} dari ${durText}`;
+
+    // Player bar
     const fill = $('#spProgressFill');
     const handle = $('#spProgressHandle');
     if (fill) fill.style.width = pct + '%';
     if (handle) handle.style.left = pct + '%';
     const cur = $('#spTimeCur');
     const dur = $('#spTimeDur');
-    if (cur) cur.textContent = formatTime(State.progressSec * 1000);
-    if (dur) dur.textContent = formatTime(State.durationSec * 1000);
+    if (cur) cur.textContent = curText;
+    if (dur) dur.textContent = durText;
+    const track = $('#spProgressTrack');
+    if (track) {
+      track.setAttribute('aria-valuenow', String(Math.round(pct)));
+      track.setAttribute('aria-valuetext', valText);
+    }
+
+    // Fullscreen mirror
+    const nowFill = $('#spNowProgressFill');
+    const nowThumb = $('#spNowProgressThumb');
+    if (nowFill) nowFill.style.width = pct + '%';
+    if (nowThumb) nowThumb.style.left = pct + '%';
+    const nowCur = $('#spNowTimeCur');
+    const nowDur = $('#spNowTimeDur');
+    if (nowCur) nowCur.textContent = curText;
+    if (nowDur) nowDur.textContent = durText;
+    const nowTrack = $('#spNowProgressTrack');
+    if (nowTrack) {
+      nowTrack.setAttribute('aria-valuenow', String(Math.round(pct)));
+      nowTrack.setAttribute('aria-valuetext', valText);
+    }
+
+    // Buffer indicator (fullscreen)
+    const buf = $('#spNowProgressBuffer');
+    if (buf && State.audio && State.audio.buffered && State.audio.buffered.length) {
+      try {
+        const end = State.audio.buffered.end(State.audio.buffered.length - 1);
+        const bufPct = State.durationSec ? Math.min(100, (end / State.durationSec) * 100) : 0;
+        buf.style.width = bufPct + '%';
+      } catch {}
+    }
   }
 
   function updatePlayPauseUI() {
+    const iconClass = State.isPlaying ? 'fas fa-pause' : 'fas fa-play';
+    const ariaLabel = State.isPlaying ? 'Jeda' : 'Putar';
+
     const icon = $('#spPlayIcon');
     const btn = $('#spPlayPause');
-    if (icon) icon.className = State.isPlaying ? 'fas fa-pause' : 'fas fa-play';
-    if (btn) btn.classList.toggle('playing', State.isPlaying);
+    if (icon) icon.className = iconClass;
+    if (btn) {
+      btn.classList.toggle('playing', State.isPlaying);
+      btn.setAttribute('aria-label', ariaLabel);
+    }
+
+    const nowIcon = $('#spNowPlayIcon');
+    const nowBtn = $('#spNowPlayPause');
+    if (nowIcon) nowIcon.className = iconClass;
+    if (nowBtn) {
+      nowBtn.classList.toggle('playing', State.isPlaying);
+      nowBtn.setAttribute('aria-label', ariaLabel);
+    }
+
+    if ('mediaSession' in navigator) {
+      try { navigator.mediaSession.playbackState = State.isPlaying ? 'playing' : 'paused'; } catch {}
+    }
   }
 
   function updateNowPlayingUI() {
@@ -1050,40 +1252,119 @@
     }
 
     updateLikeUI();
+    updateBadgeUI();
     $$('.sp-track').forEach(el => el.classList.toggle('playing', el.dataset.trackId === t.id));
+  }
+
+  /* 🐛 FIX #5 (v5.3) — badge "Publik • Full Song" show jika YouTube */
+  function updateBadgeUI() {
+    const badge = $('#spNowBadge');
+    if (!badge) return;
+    const t = State.currentTrack;
+    if (t && t.source === 'youtube') {
+      badge.hidden = false;
+    } else {
+      badge.hidden = true;
+    }
   }
 
   function updateLikeUI() {
     const t = State.currentTrack;
+    const liked = t ? State.likedIds.has(t.id) : false;
+
     const btn = $('#spLikeBtn');
-    if (!btn || !t) return;
-    const liked = State.likedIds.has(t.id);
-    btn.classList.toggle('active', liked);
-    btn.innerHTML = liked ? '<i class="fas fa-heart"></i>' : '<i class="far fa-heart"></i>';
+    if (btn) {
+      btn.classList.toggle('active', liked);
+      btn.setAttribute('aria-pressed', liked ? 'true' : 'false');
+      btn.setAttribute('aria-label', liked ? 'Hapus dari Lagu Disukai' : 'Suka lagu');
+      btn.innerHTML = liked ? '<i class="fas fa-heart"></i>' : '<i class="far fa-heart"></i>';
+    }
+
+    const nowBtn = $('#spNowLike');
+    if (nowBtn) {
+      nowBtn.classList.toggle('active', liked);
+      nowBtn.setAttribute('aria-pressed', liked ? 'true' : 'false');
+      nowBtn.setAttribute('aria-label', liked ? 'Hapus dari Lagu Disukai' : 'Suka lagu');
+      nowBtn.innerHTML = liked ? '<i class="fas fa-heart"></i>' : '<i class="far fa-heart"></i>';
+    }
   }
 
   function updateShuffleUI() {
     const btn = $('#spShuffle');
-    if (btn) btn.classList.toggle('active', State.shuffle);
+    if (btn) {
+      btn.classList.toggle('active', State.shuffle);
+      btn.setAttribute('aria-pressed', State.shuffle ? 'true' : 'false');
+    }
+    const nowBtn = $('#spNowShuffle');
+    if (nowBtn) {
+      nowBtn.classList.toggle('active', State.shuffle);
+      nowBtn.setAttribute('aria-pressed', State.shuffle ? 'true' : 'false');
+    }
   }
 
   function updateRepeatUI() {
+    const labels = { off: 'nonaktif', context: 'semua', track: 'satu lagu' };
+    const ariaLabel = `Ulangi: ${labels[State.repeat]}`;
+    const active = State.repeat !== 'off';
+    const inner = State.repeat === 'track'
+      ? '<i class="fas fa-redo"></i><sup style="font-size:0.6rem">1</sup>'
+      : '<i class="fas fa-redo"></i>';
+
     const btn = $('#spRepeat');
-    if (!btn) return;
-    btn.classList.toggle('active', State.repeat !== 'off');
-    if (State.repeat === 'track') btn.innerHTML = '<i class="fas fa-redo"></i><sup style="font-size:0.6rem">1</sup>';
-    else btn.innerHTML = '<i class="fas fa-redo"></i>';
+    if (btn) {
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+      btn.setAttribute('aria-label', ariaLabel);
+      btn.innerHTML = inner;
+    }
+
+    const nowBtn = $('#spNowRepeat');
+    if (nowBtn) {
+      nowBtn.classList.toggle('active', active);
+      nowBtn.setAttribute('aria-pressed', active ? 'true' : 'false');
+      nowBtn.setAttribute('aria-label', ariaLabel);
+      nowBtn.innerHTML = inner;
+    }
   }
 
   function updateVolumeUI() {
     const pct = State.muted ? 0 : State.volume * 100;
-    const fill = $('#spVolumeFill');
-    if (fill) fill.style.width = pct + '%';
-    const btn = $('#spVolumeBtn');
-    if (!btn) return;
     const icon = (State.muted || State.volume === 0) ? 'fa-volume-mute'
       : State.volume < 0.4 ? 'fa-volume-down' : 'fa-volume-up';
-    btn.innerHTML = `<i class="fas ${icon}"></i>`;
+
+    // Player bar
+    const fill = $('#spVolumeFill');
+    if (fill) fill.style.width = pct + '%';
+    const track = $('#spVolumeTrack');
+    if (track) track.setAttribute('aria-valuenow', String(Math.round(pct)));
+    const btn = $('#spVolumeBtn');
+    if (btn) {
+      btn.innerHTML = `<i class="fas ${icon}"></i>`;
+      btn.setAttribute('aria-label', State.muted ? 'Aktifkan suara' : 'Bisukan');
+    }
+
+    // Fullscreen mirror
+    const nowFill = $('#spNowVolumeFill');
+    const nowThumb = $('#spNowVolumeThumb');
+    if (nowFill) nowFill.style.width = pct + '%';
+    if (nowThumb) nowThumb.style.left = pct + '%';
+    const nowTrack = $('#spNowVolumeTrack');
+    if (nowTrack) nowTrack.setAttribute('aria-valuenow', String(Math.round(pct)));
+    const nowIcon = $('#spNowVolumeIcon');
+    if (nowIcon) nowIcon.className = `fas ${icon}`;
+  }
+
+  /* 🐛 FIX #4 (v5.3) — 1 helper untuk sync fullscreen state.
+     Dipanggil setelah updateNowPlayingUI / playTrack / toggle. */
+  function updateFullscreenUI() {
+    updatePlayPauseUI();
+    updateProgressUI();
+    updateLikeUI();
+    updateShuffleUI();
+    updateRepeatUI();
+    updateVolumeUI();
+    updateBadgeUI();
+    updateSleepTimerUI();
   }
 
   function updateMediaSession(track) {
@@ -1111,10 +1392,12 @@
     row.dataset.trackId = track.id;
     row.dataset.albumId = track.albumId || '';
     row.dataset.artistId = track.artistId || '';
+    row.setAttribute('aria-label', `${track.name} oleh ${track.artist}`);
     const numEl = row.querySelector('.sp-track-num-text');
     if (numEl) numEl.textContent = index + 1;
     const img = row.querySelector('.sp-track-img img');
     if (img) {
+      /* 🐛 FIX #6 (v5.3) — jangan set src kosong */
       if (track.artworkSmall) {
         img.src = track.artworkSmall;
         attachImgFallback(img, 'fa-music');
@@ -1133,7 +1416,9 @@
     const likeBtn = row.querySelector('.sp-track-actions button');
     if (likeBtn) {
       likeBtn.dataset.action = 'like';
-      if (State.likedIds.has(track.id)) {
+      const liked = State.likedIds.has(track.id);
+      likeBtn.setAttribute('aria-pressed', liked ? 'true' : 'false');
+      if (liked) {
         likeBtn.classList.add('liked');
         const icon = likeBtn.querySelector('i');
         if (icon) icon.className = 'fas fa-heart';
@@ -1175,11 +1460,15 @@
         if (!card) return;
         card.dataset.trackId = item.id;
         card.dataset.action = 'play';
+        card.setAttribute('aria-label', `Putar ${item.name} oleh ${item.artist}`);
         const img = card.querySelector('.sp-card-img-wrap img');
         if (img) {
-          img.src = item.artwork || '';
+          /* 🐛 FIX #6 — no empty src */
+          if (item.artwork) {
+            img.src = item.artwork;
+            attachImgFallback(img, 'fa-music');
+          }
           img.alt = item.name;
-          attachImgFallback(img, 'fa-music');
         }
         const title = card.querySelector('.sp-card-title'); if (title) title.textContent = item.name;
         const desc = card.querySelector('.sp-card-desc'); if (desc) desc.textContent = item.artist;
@@ -1188,11 +1477,14 @@
         if (!card) return;
         card.dataset.albumId = item.id;
         card.dataset.action = 'open-album';
+        card.setAttribute('aria-label', `Buka album ${item.name}`);
         const img = card.querySelector('.sp-card-img-wrap img');
         if (img) {
-          img.src = item.artwork || '';
+          if (item.artwork) {
+            img.src = item.artwork;
+            attachImgFallback(img, 'fa-music');
+          }
           img.alt = item.name;
-          attachImgFallback(img, 'fa-music');
         }
         const title = card.querySelector('.sp-card-title'); if (title) title.textContent = item.name;
         const desc = card.querySelector('.sp-card-desc');
@@ -1202,11 +1494,14 @@
         if (!card) return;
         card.dataset.artistId = item.id;
         card.dataset.action = 'open-artist';
+        card.setAttribute('aria-label', `Buka artis ${item.name}`);
         const img = card.querySelector('.sp-card-img-wrap img');
         if (img) {
-          img.src = item.artwork || '';
+          if (item.artwork) {
+            img.src = item.artwork;
+            attachImgFallback(img, 'fa-music');
+          }
           img.alt = item.name;
-          attachImgFallback(img, 'fa-music');
         }
         const title = card.querySelector('.sp-card-title'); if (title) title.textContent = item.name;
       } else if (type === 'playlist') {
@@ -1214,19 +1509,22 @@
         if (!card) return;
         card.dataset.playlistId = item.id;
         card.dataset.action = 'open-playlist';
+        card.setAttribute('aria-label', `Buka playlist ${item.name}`);
         const imgWrap = card.querySelector('.sp-card-img-wrap');
         if (item.custom) {
           if (imgWrap) {
             imgWrap.innerHTML =
               `<div style="width:100%;height:100%;background:linear-gradient(135deg,#1db954,#0e5c2b);display:flex;align-items:center;justify-content:center;font-size:2.5rem;color:#fff"><i class="fas ${item.icon || 'fa-star'}"></i></div>` +
-              `<span class="sp-card-play"><i class="fas fa-play"></i></span>`;
+              `<span class="sp-card-play" aria-hidden="true"><i class="fas fa-play"></i></span>`;
           }
         } else {
           const img = card.querySelector('.sp-card-img-wrap img');
           if (img) {
-            img.src = item.artwork || '';
+            if (item.artwork) {
+              img.src = item.artwork;
+              attachImgFallback(img, 'fa-music');
+            }
             img.alt = item.name;
-            attachImgFallback(img, 'fa-music');
           }
         }
         const title = card.querySelector('.sp-card-title'); if (title) title.textContent = item.name;
@@ -1284,7 +1582,7 @@
         { name: 'Cari Musik', icon: 'search', route: 'search' }
       ];
       quickEl.innerHTML = tiles.map(t => `
-        <div class="sp-quick-tile" data-route="${t.route}">
+        <div class="sp-quick-tile" data-route="${t.route}" role="button" tabindex="0">
           <div class="sp-quick-tile-icon"><i class="fas fa-${t.icon}"></i></div>
           <span>${t.name}</span>
           <button class="sp-quick-play" type="button" data-route="${t.route}" aria-label="Buka ${t.name}">
@@ -1701,7 +1999,6 @@
     State.currentView = 'library';
     State.currentParam = null;
     State._pendingAutoPlay = null;
-    /* Reset currentTracks — library tidak punya tracklist tunggal */
     State.currentTracks = [];
 
     const tabs = $$('#spLibraryTabs .sp-tab');
@@ -1732,7 +2029,6 @@
   }
   function renderLibraryLiked() {
     const tracks = State.likedTracks.filter(t => State.likedIds.has(t.id));
-    /* 🐛 FIX #3 — set currentTracks agar context akurat */
     State.currentTracks = tracks;
     renderTrackList($('#spLibraryLiked'), tracks, $('#spLibraryLikedEmpty'));
   }
@@ -1915,6 +2211,7 @@
         if (!row) return;
         row.dataset.playlistId = pl.id;
         row.dataset.trackId = trackId;
+        row.setAttribute('aria-label', `Tambah ke ${pl.name}`);
         const nameEl = row.querySelector('.sp-playlist-picker-name');
         if (nameEl) nameEl.textContent = pl.name;
         row.onclick = () => {
@@ -2046,9 +2343,6 @@
     if (dr && !dr.hidden) renderQueue();
   }
 
-  /* 🐛 FIX #4 (v5.2) — HAPUS addEventListener('click') di row.
-     handleGlobalClick akan handle via context detection
-     (row.closest('#spQueueDrawer') → State.queue). */
   function renderQueue() {
     const body = $('#spQueueBody');
     if (!body) return;
@@ -2153,21 +2447,14 @@
   }
 
   /* ═══════════════════════════════════════════════
-     CONTEXT RESOLVER (v5.2 — helper bersama)
+     CONTEXT RESOLVER
      ═══════════════════════════════════════════════ */
-  /* 🐛 FIX #3 (v5.2) — deteksi context akurat:
-     1. Dalam #spQueueDrawer → State.queue
-     2. Dalam .sp-tracklist   → semua .sp-track di dalamnya
-     3. Dalam .sp-card-grid   → semua .sp-card[data-action=play]
-     4. Fallback              → State.currentTracks / [track] */
   function resolveTrackContext(trackId, sourceEl) {
     if (sourceEl) {
-      // 1. Queue drawer
       if (sourceEl.closest('#spQueueDrawer')) {
         return State.queue.slice();
       }
 
-      // 2. Track list container
       const tl = sourceEl.closest('.sp-tracklist');
       if (tl) {
         const rows = $$('.sp-track', tl);
@@ -2177,7 +2464,6 @@
         if (ctx.length) return ctx;
       }
 
-      // 3. Card grid
       const grid = sourceEl.closest('.sp-card-grid');
       if (grid) {
         const cards = $$('.sp-card[data-action="play"]', grid);
@@ -2188,7 +2474,6 @@
       }
     }
 
-    // 4. Fallback
     if (State.currentTracks.length && State.currentTracks.some(t => t.id === trackId)) {
       return State.currentTracks.slice();
     }
@@ -2200,9 +2485,16 @@
      GLOBAL CLICK HANDLER
      ═══════════════════════════════════════════════ */
   function handleGlobalClick(e) {
-    /* ✨ MINOR #2 (v5.2) — close context menu on any outside click */
     if (!e.target.closest('.sp-context-menu')) {
       hideContextMenu();
+    }
+
+    /* Click outside popover closes them (v5.3) */
+    if (!e.target.closest('.sp-now-popover') &&
+        !e.target.closest('#spNowSleepTimer') &&
+        !e.target.closest('#spNowDevice') &&
+        !e.target.closest('#spNowMore')) {
+      closeAllPopovers();
     }
 
     const cardPlay = e.target.closest('.sp-card-play');
@@ -2335,6 +2627,23 @@
     document.addEventListener('touchend', up);
   }
 
+  /* 🐛 FIX #7 (v5.3) — keyboard handler untuk slider (Arrow/Home/End) */
+  function bindRangeKeyboard(el, onDelta) {
+    if (!el) return;
+    el.addEventListener('keydown', (e) => {
+      let delta = 0;
+      if (e.key === 'ArrowRight' || e.key === 'ArrowUp') delta = 1;
+      else if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') delta = -1;
+      else if (e.key === 'Home') delta = 'min';
+      else if (e.key === 'End') delta = 'max';
+      else if (e.key === 'PageUp') delta = 5;
+      else if (e.key === 'PageDown') delta = -5;
+      else return;
+      e.preventDefault();
+      onDelta(delta);
+    });
+  }
+
   /* ═══════════════════════════════════════════════
      EVENT BINDING
      ═══════════════════════════════════════════════ */
@@ -2350,6 +2659,7 @@
       showContextMenu(e.clientX, e.clientY, trackId);
     });
 
+    /* ─── PLAYER BAR (existing) ─── */
     $('#spPlayPause')?.addEventListener('click', togglePlay);
     $('#spNext')?.addEventListener('click', playNext);
     $('#spPrev')?.addEventListener('click', playPrev);
@@ -2364,11 +2674,14 @@
       const dr = $('#spQueueDrawer');
       if (!dr) return;
       dr.hidden = !dr.hidden;
+      $('#spQueueBtn')?.setAttribute('aria-expanded', dr.hidden ? 'false' : 'true');
       if (!dr.hidden) renderQueue();
     });
     $('#spQueueClose')?.addEventListener('click', () => {
       const dr = $('#spQueueDrawer');
       if (dr) dr.hidden = true;
+      $('#spQueueBtn')?.setAttribute('aria-expanded', 'false');
+      $('#spNowQueue')?.setAttribute('aria-expanded', 'false');
     });
 
     $('#spLyricsBtn')?.addEventListener('click', () => {
@@ -2387,17 +2700,25 @@
     $('#spFullscreen')?.addEventListener('click', () => {
       if (!State.currentTrack) { toast('Belum ada lagu diputar', 'info'); return; }
       const fs = $('#spNowFullscreen');
-      if (fs) fs.hidden = false;
+      if (fs) {
+        fs.hidden = false;
+        updateFullscreenUI();
+      }
     });
 
     $('#spNowCover')?.addEventListener('click', () => {
       if (!State.currentTrack) return;
       const fs = $('#spNowFullscreen');
-      if (fs) fs.hidden = false;
+      if (fs) {
+        fs.hidden = false;
+        updateFullscreenUI();
+      }
     });
+
     $('#spNowClose')?.addEventListener('click', () => {
       const fs = $('#spNowFullscreen');
       if (fs) fs.hidden = true;
+      closeAllPopovers();
     });
 
     $('#spBack')?.addEventListener('click', () => history.back());
@@ -2572,6 +2893,7 @@
       }
     });
 
+    /* ─── RANGE INTERACTIONS — player bar ─── */
     bindRangeInteraction($('#spProgressTrack'), (pct) => {
       const dur = (isFinite(State.audio?.duration) && State.audio.duration > 0) ? State.audio.duration : State.durationSec;
       seekTo(pct * dur);
@@ -2582,9 +2904,139 @@
       setVolume(pct);
     });
 
+    /* ─── RANGE INTERACTIONS — fullscreen (v5.3 NEW) ─── */
+    bindRangeInteraction($('#spNowProgressTrack'), (pct) => {
+      const dur = (isFinite(State.audio?.duration) && State.audio.duration > 0) ? State.audio.duration : State.durationSec;
+      seekTo(pct * dur);
+    });
+    bindRangeInteraction($('#spNowVolumeTrack'), (pct) => {
+      State.muted = false;
+      LS.set(KEYS.muted, false);
+      setVolume(pct);
+    });
+
+    /* ─── RANGE KEYBOARD — player bar (v5.3 NEW) ─── */
+    bindRangeKeyboard($('#spProgressTrack'), (delta) => {
+      const dur = State.durationSec || 0;
+      if (!dur) return;
+      if (delta === 'max') seekTo(dur);
+      else if (delta === 'min') seekTo(0);
+      else seekBy(delta * 5);
+    });
+    bindRangeKeyboard($('#spVolumeTrack'), (delta) => {
+      if (delta === 'max') setVolume(1);
+      else if (delta === 'min') setVolume(0);
+      else setVolumeBy(delta * 0.05);
+    });
+
+    /* ─── RANGE KEYBOARD — fullscreen (v5.3 NEW) ─── */
+    bindRangeKeyboard($('#spNowProgressTrack'), (delta) => {
+      const dur = State.durationSec || 0;
+      if (!dur) return;
+      if (delta === 'max') seekTo(dur);
+      else if (delta === 'min') seekTo(0);
+      else seekBy(delta * 5);
+    });
+    bindRangeKeyboard($('#spNowVolumeTrack'), (delta) => {
+      if (delta === 'max') setVolume(1);
+      else if (delta === 'min') setVolume(0);
+      else setVolumeBy(delta * 0.05);
+    });
+
+    /* ─── FULLSCREEN CONTROLS (v5.3 NEW) ─── */
+    $('#spNowPlayPause')?.addEventListener('click', togglePlay);
+    $('#spNowNext')?.addEventListener('click', playNext);
+    $('#spNowPrev')?.addEventListener('click', playPrev);
+    $('#spNowShuffle')?.addEventListener('click', toggleShuffle);
+    $('#spNowRepeat')?.addEventListener('click', cycleRepeat);
+    $('#spNowLike')?.addEventListener('click', () => {
+      if (State.currentTrack) toggleLike(State.currentTrack.id, State.currentTrack);
+    });
+    $('#spNowAddPlaylist')?.addEventListener('click', () => {
+      if (!State.currentTrack) { toast('Belum ada lagu', 'info'); return; }
+      openAddToPlaylistModal(State.currentTrack.id);
+    });
+    $('#spNowVolumeBtn')?.addEventListener('click', toggleMute);
+    $('#spNowLyricsToggle')?.addEventListener('click', toggleFullscreenLyrics);
+    $('#spNowFullscreenToggle')?.addEventListener('click', toggleBrowserFullscreen);
+
+    /* Header actions */
+    $('#spNowSleepTimer')?.addEventListener('click', () => togglePopover('spNowSleepPopover'));
+    $('#spNowShare')?.addEventListener('click', shareCurrentTrack);
+    $('#spNowDevice')?.addEventListener('click', () => togglePopover('spNowDevicePopover'));
+    $('#spNowQueue')?.addEventListener('click', () => {
+      const dr = $('#spQueueDrawer');
+      if (!dr) return;
+      dr.hidden = !dr.hidden;
+      $('#spNowQueue')?.setAttribute('aria-expanded', dr.hidden ? 'false' : 'true');
+      if (!dr.hidden) renderQueue();
+    });
+    $('#spNowMore')?.addEventListener('click', () => togglePopover('spNowMorePopover'));
+
+    /* Popover items — sleep timer */
+    $$('.sp-now-popover-item[data-sleep-min]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const mins = parseInt(btn.dataset.sleepMin, 10) || 0;
+        setSleepTimer(mins);
+        closeAllPopovers();
+      });
+    });
+
+    /* Popover items — device picker */
+    $$('.sp-now-popover-item[data-device]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        toast('Audio via HTML5 + YouTube proxy', 'info');
+        closeAllPopovers();
+      });
+    });
+
+    /* Popover items — more options */
+    $('#spNowMoreAddPlaylist')?.addEventListener('click', () => {
+      closeAllPopovers();
+      if (!State.currentTrack) return;
+      openAddToPlaylistModal(State.currentTrack.id);
+    });
+    $('#spNowMoreLyrics')?.addEventListener('click', () => {
+      closeAllPopovers();
+      const lyrics = $('#spNowLyrics');
+      if (lyrics) {
+        lyrics.style.display = '';
+        lyrics.hidden = false;
+        lyrics.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      }
+    });
+    $('#spNowMoreInfo')?.addEventListener('click', () => {
+      closeAllPopovers();
+      const t = State.currentTrack;
+      if (!t) { toast('Belum ada lagu', 'info'); return; }
+      const info = `${t.name} — ${t.artist}\nSumber: ${t.source || 'unknown'}\nResolver: ${t.resolver || '-'}\nVideo ID: ${t.videoId || '-'}`;
+      toast(info.replace(/\n/g, ' • '), 'info');
+    });
+
+    /* Browser fullscreen state change */
+    document.addEventListener('fullscreenchange', syncBrowserFullscreenUI);
+
+    /* ─── KEYBOARD SHORTCUTS ─── */
     document.addEventListener('keydown', (e) => {
       const tag = e.target.tagName;
       const inInput = tag === 'INPUT' || tag === 'TEXTAREA' || e.target.isContentEditable;
+
+      /* 🐛 FIX #7 (v5.3) — Enter/Space untuk track/card keyboard nav */
+      if ((e.key === 'Enter' || e.key === ' ') && !inInput) {
+        const row = e.target.closest('.sp-track');
+        const card = e.target.closest('.sp-card');
+        if (row && !e.target.closest('.sp-track-actions')) {
+          e.preventDefault();
+          row.click();
+          return;
+        }
+        if (card && !e.target.closest('button')) {
+          e.preventDefault();
+          card.click();
+          return;
+        }
+      }
+
       if (inInput && e.key !== 'Escape') return;
 
       switch (e.key) {
@@ -2598,10 +3050,10 @@
           if (!inInput && e.shiftKey) playPrev();
           break;
         case 'ArrowUp':
-          if (!inInput) { e.preventDefault(); setVolume(State.volume + 0.05); }
+          if (!inInput) { e.preventDefault(); setVolumeBy(0.05); }
           break;
         case 'ArrowDown':
-          if (!inInput) { e.preventDefault(); setVolume(State.volume - 0.05); }
+          if (!inInput) { e.preventDefault(); setVolumeBy(-0.05); }
           break;
         case 'm': case 'M':
           if (!inInput) toggleMute();
@@ -2620,6 +3072,7 @@
           break;
         case 'Escape':
           hideContextMenu();
+          closeAllPopovers();
           closeModal('settingsModal');
           closeModal('createPlaylistModal');
           closeModal('addToPlaylistModal');
@@ -2627,7 +3080,11 @@
           const fs = $('#spNowFullscreen');
           const dr = $('#spQueueDrawer');
           if (fs) fs.hidden = true;
-          if (dr) dr.hidden = true;
+          if (dr) {
+            dr.hidden = true;
+            $('#spQueueBtn')?.setAttribute('aria-expanded', 'false');
+            $('#spNowQueue')?.setAttribute('aria-expanded', 'false');
+          }
           $('#spSidebar')?.classList.remove('open');
           break;
       }
@@ -2705,7 +3162,7 @@
   async function init() {
     if (State.initialized) return;
     State.initialized = true;
-    console.log('🎵 Spotify module v5.2 — initializing...');
+    console.log('🎵 Spotify module v5.3 — initializing...');
 
     loadPersistedState();
     ensureAudio();
@@ -2721,26 +3178,28 @@
     if (userStatus) userStatus.textContent = State.profile.type === 'Free' ? 'Mode Publik' : State.profile.type;
 
     syncSidebarAvatar();
-
     renderSidebarPlaylists();
     bindEvents();
 
+    /* Sync initial state */
     updateVolumeUI();
     updateShuffleUI();
     updateRepeatUI();
     updatePlayPauseUI();
+    updateSleepTimerUI();
+    updateFullscreenUI();
 
     if (!location.hash) location.hash = '#/home';
     await navigate();
 
-    console.log('✅ Spotify module v5.2 ready');
+    console.log('✅ Spotify module v5.3 ready');
   }
 
   /* ═══════════════════════════════════════════════
      PUBLIC API (debug)
      ═══════════════════════════════════════════════ */
   window.SpotifyApp = {
-    version: '5.2-full',
+    version: '5.3-full',
     state: State,
     config: CONFIG,
     play: playTrack,
@@ -2750,7 +3209,13 @@
     like: toggleLike,
     navigate,
     showContextMenu,
-    hideContextMenu
+    hideContextMenu,
+    seekTo,
+    seekBy,
+    setVolume,
+    toggleFullscreen: toggleBrowserFullscreen,
+    setSleepTimer,
+    shareCurrentTrack
   };
 
   /* ═══════════════════════════════════════════════
@@ -2766,5 +3231,6 @@
     if (State.audio) {
       try { State.audio.pause(); } catch {}
     }
+    clearSleepTimer();
   });
 })();
